@@ -19,8 +19,11 @@ class Moto {
         LEFT JOIN Boleta ON Moto.id_moto = Boleta.id_moto
         LEFT JOIN Ticket ON Moto.id_moto = Ticket.id_moto
         LEFT JOIN Factura ON Moto.id_moto = Factura.id_moto
-        WHERE Moto.id_playa = ? 
-          AND Moto.hora_entrada BETWEEN ? AND ?
+        WHERE Moto.id_playa = ?
+          AND (
+            Moto.hora_entrada BETWEEN ? AND ?
+            OR Moto.hora_salida IS NULL
+          )
         ORDER BY Moto.hora_entrada DESC
       `;
       const results = await db.query(query, [idPlaya, startDate, endDate]);

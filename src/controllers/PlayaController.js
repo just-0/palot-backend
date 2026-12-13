@@ -1,7 +1,5 @@
 const config = require("../config/server");
-const { PrismaClient } = require("@prisma/client");
-
-const prisma = new PrismaClient();
+const prisma = require("../config/prisma");
 
 class PlayaController {
   static async getAllPlayas(req, res) {
@@ -28,7 +26,8 @@ class PlayaController {
             usuarioCerro: true,
             cam_url: true,
             cam_user: true,
-            cam_password: true,
+            cam_token: true, // el admin lo necesita para configurar la cámara
+            // cam_password nunca se devuelve al cliente.
             Auto: {
               select: { id_auto: true, state: true },
             },
@@ -58,7 +57,7 @@ class PlayaController {
                 usuarioCerro: true,
                 cam_url: true,
                 cam_user: true,
-                cam_password: true,
+                // cam_password nunca se devuelve al cliente.
                 Auto: {
                   select: { id_auto: true, state: true },
                 },
@@ -96,6 +95,7 @@ class PlayaController {
         cam_url,
         cam_user,
         cam_password,
+        cam_token,
       } = req.body;
 
       // Validar datos requeridos
@@ -133,6 +133,12 @@ class PlayaController {
         });
       }
 
+      // Token de cámara: se autogenera si hay cámara configurada y no se envió
+      // uno. La cámara lo usa para autenticar sus eventos ANPR.
+      const crypto = require("crypto");
+      const camToken =
+        cam_token || (cam_url ? crypto.randomBytes(24).toString("hex") : null);
+
       // Crear la playa
       const newPlaya = await prisma.playa.create({
         data: {
@@ -146,6 +152,7 @@ class PlayaController {
           cam_url: cam_url || null,
           cam_user: cam_user || null,
           cam_password: cam_password || null,
+          cam_token: camToken,
         },
       });
 
@@ -186,6 +193,7 @@ class PlayaController {
         cam_url,
         cam_user,
         cam_password,
+        cam_token,
       } = req.body;
 
       // Validar tolerancia si se proporciona
@@ -212,7 +220,9 @@ class PlayaController {
           facturacion: facturacion !== undefined ? facturacion : undefined,
           cam_url: cam_url !== undefined ? cam_url : undefined,
           cam_user: cam_user !== undefined ? cam_user : undefined,
-          cam_password: cam_password !== undefined ? cam_password : undefined,
+          // Password/token: string vacío = "no cambiar" (no pisar lo guardado).
+          cam_password: cam_password ? cam_password : undefined,
+          cam_token: cam_token ? cam_token : undefined,
         },
       });
 
@@ -236,48 +246,43 @@ class PlayaController {
       const { id } = req.params;
       const playaId = parseInt(id);
 
-      // Usar transacción para eliminar todo de forma segura
+      // Transacción: borrar toda la contabilidad ligada a la playa antes de la
+      // playa misma. Se incluyen Ticket y Factura (antes quedaban huérfanos con
+      // id_auto/id_moto = NULL y desaparecían de todos los reportes).
       await prisma.$transaction(async (tx) => {
-        // 1. Eliminar boletas relacionadas con autos de esta playa
         const autos = await tx.auto.findMany({
           where: { id_playa: playaId },
           select: { id_auto: true },
         });
+        const motos = await tx.moto.findMany({
+          where: { id_playa: playaId },
+          select: { id_moto: true },
+        });
+        const autoIds = autos.map((a) => a.id_auto);
+        const motoIds = motos.map((m) => m.id_moto);
 
-        for (const auto of autos) {
-          await tx.boleta.deleteMany({
-            where: { id_auto: auto.id_auto },
-          });
+        const docFilter = {
+          OR: [
+            autoIds.length ? { id_auto: { in: autoIds } } : undefined,
+            motoIds.length ? { id_moto: { in: motoIds } } : undefined,
+          ].filter(Boolean),
+        };
+
+        if (docFilter.OR.length) {
+          await tx.ticket.deleteMany({ where: docFilter });
+          await tx.factura.deleteMany({ where: docFilter });
+          await tx.boleta.deleteMany({ where: docFilter });
         }
 
-        // 2. Eliminar clientes relacionados con autos de esta playa
-        await tx.cliente.deleteMany({
-          where: {
-            Auto: {
-              id_playa: playaId,
-            },
-          },
-        });
+        // Clientes ligados a los autos de la playa
+        if (autoIds.length) {
+          await tx.cliente.deleteMany({ where: { id_auto: { in: autoIds } } });
+        }
 
-        // 3. Eliminar autos de esta playa
-        await tx.auto.deleteMany({
-          where: { id_playa: playaId },
-        });
-
-        // 4. Eliminar motos de esta playa
-        await tx.moto.deleteMany({
-          where: { id_playa: playaId },
-        });
-
-        // 5. Eliminar relaciones de trabajo (empleados asignados)
-        await tx.trabaja.deleteMany({
-          where: { id_playa: playaId },
-        });
-
-        // 6. Finalmente eliminar la playa
-        await tx.playa.delete({
-          where: { id_playa: playaId },
-        });
+        await tx.auto.deleteMany({ where: { id_playa: playaId } });
+        await tx.moto.deleteMany({ where: { id_playa: playaId } });
+        await tx.trabaja.deleteMany({ where: { id_playa: playaId } });
+        await tx.playa.delete({ where: { id_playa: playaId } });
       });
 
       res.status(config.httpCodes.OK).json({
@@ -429,6 +434,32 @@ class PlayaController {
       res.status(config.httpCodes.INTERNAL_ERROR).json({
         success: false,
         message: "Error al cerrar la playa",
+      });
+    }
+  }
+
+  // Regenerar el token de cámara de una playa (admin).
+  static async regenerateCamToken(req, res) {
+    try {
+      const { id } = req.params;
+      const crypto = require("crypto");
+      const cam_token = crypto.randomBytes(24).toString("hex");
+
+      await prisma.playa.update({
+        where: { id_playa: parseInt(id) },
+        data: { cam_token },
+      });
+
+      res.status(config.httpCodes.OK).json({
+        success: true,
+        message: "Token de cámara regenerado",
+        cam_token,
+      });
+    } catch (error) {
+      console.error("Regenerate cam token error:", error);
+      res.status(config.httpCodes.INTERNAL_ERROR).json({
+        success: false,
+        message: "Error al regenerar el token de cámara",
       });
     }
   }

@@ -18,8 +18,8 @@ model Playa {
   nombre_admin String
   nombre       String
   direccion    String?
-  tarifaAuto   Float?
-  tarifaMoto   Float?
+  tarifaAuto   Decimal?  @db.Decimal(10, 2)
+  tarifaMoto   Decimal?  @db.Decimal(10, 2)
   tolerancia   Int // Tolerancia en minutos (obligatorio)
   horaAbierto  DateTime?
   horaCerrado  DateTime?
@@ -30,6 +30,7 @@ model Playa {
   cam_url      String? // URL de la cámara
   cam_user     String? // Usuario de la cámara
   cam_password String? // Contraseña de la cámara
+  cam_token    String? // Secreto que la cámara envía para identificar su playa (push ANPR)
   Auto         Auto[]
   Moto         Moto[]
   Admin        Admin     @relation("AdminPlaya", fields: [nombre_admin], references: [nombre])
@@ -53,6 +54,8 @@ model Auto {
   Cliente      Cliente?
 
   @@index([id_playa], map: "Auto_id_playa_fkey")
+  @@index([id_playa, hora_entrada], map: "Auto_id_playa_hora_entrada_idx")
+  @@index([placa], map: "Auto_placa_idx")
 }
 
 model Moto {
@@ -69,6 +72,8 @@ model Moto {
   Factura      Factura[]
 
   @@index([id_playa], map: "Moto_id_playa_fkey")
+  @@index([id_playa, hora_entrada], map: "Moto_id_playa_hora_entrada_idx")
+  @@index([placa], map: "Moto_placa_idx")
 }
 
 model Cliente {
@@ -87,7 +92,7 @@ model Boleta {
   id_auto       Int?
   id_moto       Int?
   id_cliente    Int?
-  total_pagar   Float
+  total_pagar   Decimal  @db.Decimal(10, 2)
   fecha_emision DateTime
   Auto          Auto?    @relation(fields: [id_auto], references: [id_auto])
   Moto          Moto?    @relation(fields: [id_moto], references: [id_moto])
@@ -103,7 +108,7 @@ model Ticket {
   id_auto       Int?
   id_moto       Int?
   id_cliente    Int?
-  total_pagar   Float
+  total_pagar   Decimal  @db.Decimal(10, 2)
   fecha_emision DateTime
   Auto          Auto?    @relation(fields: [id_auto], references: [id_auto])
   Moto          Moto?    @relation(fields: [id_moto], references: [id_moto])
@@ -119,7 +124,7 @@ model Factura {
   id_auto       Int?
   id_moto       Int?
   id_cliente    Int?
-  total_pagar   Float
+  total_pagar   Decimal  @db.Decimal(10, 2)
   fecha_emision DateTime
   Auto          Auto?    @relation(fields: [id_auto], references: [id_auto])
   Moto          Moto?    @relation(fields: [id_moto], references: [id_moto])
@@ -132,8 +137,9 @@ model Factura {
 
 model Empleado {
   id_empleado Int       @id @default(autoincrement())
-  nombre      String
+  nombre      String    @unique
   hashed      String
+  numDias     Int?
   Trabaja     Trabaja[]
 }
 

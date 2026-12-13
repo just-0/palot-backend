@@ -20,7 +20,10 @@ class Auto {
         LEFT JOIN Ticket ON Auto.id_auto = Ticket.id_auto
         LEFT JOIN Factura ON Auto.id_auto = Factura.id_auto
         WHERE Auto.id_playa = ?
-          AND Auto.hora_entrada BETWEEN ? AND ?
+          AND (
+            Auto.hora_entrada BETWEEN ? AND ?
+            OR Auto.hora_salida IS NULL
+          )
         ORDER BY Auto.hora_entrada DESC
       `;
       const results = await db.query(query, [idPlaya, startDate, endDate]);
@@ -61,6 +64,16 @@ class Auto {
     }
   }
 
+  static async updateImage(id, image) {
+    try {
+      const query = "UPDATE Auto SET image = ? WHERE id_auto = ?";
+      const result = await db.query(query, [image, id]);
+      return result.affectedRows > 0;
+    } catch (error) {
+      throw new Error(`Error updating auto image: ${error.message}`);
+    }
+  }
+
   static async create(data) {
     try {
       const fechaEntrada = moment(data.horaEntrada)
@@ -97,9 +110,10 @@ class Auto {
         plate.picName,
       ]);
 
+      // Bulk `VALUES ?` needs array expansion → non-prepared queryRaw.
       const query =
         "INSERT INTO Auto (id_playa, placa, hora_entrada, image) VALUES ?";
-      await db.query(query, [values]);
+      await db.queryRaw(query, [values]);
     } catch (error) {
       throw new Error(`Error inserting bulk autos: ${error.message}`);
     }
@@ -107,8 +121,10 @@ class Auto {
 
   static async findExistingPlates(plateNumbers) {
     try {
+      if (!plateNumbers || plateNumbers.length === 0) return new Set();
+      // `IN (?)` with an array needs expansion → non-prepared queryRaw.
       const query = "SELECT placa, hora_entrada FROM Auto WHERE placa IN (?)";
-      const results = await db.query(query, [plateNumbers]);
+      const results = await db.queryRaw(query, [plateNumbers]);
       return new Set(results.map((row) => `${row.placa}-${row.hora_entrada}`));
     } catch (error) {
       throw new Error(`Error finding existing plates: ${error.message}`);
@@ -116,6 +132,9 @@ class Auto {
   }
 
   static convertCaptureTimeToDate(captureTime) {
+    if (!captureTime || typeof captureTime !== "string") {
+      return new Date();
+    }
     const year = captureTime.substring(0, 4);
     const month = captureTime.substring(4, 6);
     const day = captureTime.substring(6, 8);

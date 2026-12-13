@@ -33,6 +33,13 @@ router.put('/:id', authenticateUser, requireAdmin, PlayaController.updatePlaya);
 router.delete('/:id', authenticateUser, requireAdmin, PlayaController.deletePlaya);
 
 /**
+ * @route POST /api/playas/:id/regenerate-cam-token
+ * @desc Regenerate the per-playa camera token (Admin only)
+ * @access Private - Admin
+ */
+router.post('/:id/regenerate-cam-token', authenticateUser, requireAdmin, PlayaController.regenerateCamToken);
+
+/**
  * @route GET /api/playas/:id
  * @desc Get specific playa details
  * @access Private - Admin or assigned employee

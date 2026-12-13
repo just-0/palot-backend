@@ -28,12 +28,9 @@ class CameraController {
    */
   static async receiveVehicleDetection(req, res) {
     try {
-      const sourceIP =
-        req.headers["x-forwarded-for"]?.split(",")[0]?.trim() ||
-        req.headers["x-real-ip"] ||
-        req.connection.remoteAddress ||
-        req.socket.remoteAddress ||
-        req.ip;
+      // La playa se resuelve por cam_token en el middleware authenticateCamera,
+      // no por IP de origen (que es spoofeable).
+      const playa = req.cameraPlaya;
 
       let eventType, plateNumber, channelID, dateTime, eventState;
       let dataSource = "unknown";
@@ -159,17 +156,15 @@ class CameraController {
         return res.status(config.httpCodes.BAD_REQUEST).send(errorXML);
       }
 
-      // Procesar la detección de vehículo
+      // Procesar la detección de vehículo (playa ya autenticada por token)
       const result = await CameraService.processVehicleDetection({
+        playa,
         licensePlate: plateNumber.trim().toUpperCase(),
         eventType,
         channelID,
         dateTime,
         eventState,
-        sourceIP,
-        headers: req.headers,
         dataSource,
-        queryData: dataSource === "query" ? req.query : null,
       });
 
       if (result.success) {

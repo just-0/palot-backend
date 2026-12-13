@@ -1,16 +1,42 @@
 require("dotenv").config();
 
+const nodeEnv = process.env.NODE_ENV || "development";
+const isProduction = nodeEnv === "production";
+
+// JWT secret is mandatory in production. In development we fall back to a
+// clearly-marked insecure value so the app still boots, but we never let a
+// production process run with a guessable signing key.
+let jwtSecret = process.env.JWT_SECRET;
+if (!jwtSecret) {
+  if (isProduction) {
+    console.error(
+      "❌ JWT_SECRET is required in production. Set it in the environment and restart."
+    );
+    process.exit(1);
+  }
+  jwtSecret = "dev-insecure-secret-change-me";
+  console.warn(
+    "⚠️  JWT_SECRET not set — using an insecure development key. Do NOT use this in production."
+  );
+}
+
 const serverConfig = {
   port: process.env.PORT || 3000,
   host: process.env.HOST || "localhost",
-  nodeEnv: process.env.NODE_ENV || "development",
+  nodeEnv,
+  isProduction,
   timezone: process.env.TIMEZONE || "America/Lima",
+
+  jwt: {
+    secret: jwtSecret,
+    expiresIn: process.env.JWT_EXPIRES_IN || "12h",
+  },
 
   cors: {
     origin: process.env.CORS_ORIGIN || "http://localhost:4200",
     methods: process.env.CORS_METHODS || "GET,POST,PUT,DELETE,OPTIONS",
     allowedHeaders:
-      process.env.CORS_HEADERS || "Content-Type,Authorization,userId,userType",
+      process.env.CORS_HEADERS || "Content-Type,Authorization",
   },
 
   camera: {

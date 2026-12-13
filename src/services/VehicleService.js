@@ -5,10 +5,30 @@ const Ticket = require("../models/Ticket");
 const Factura = require("../models/Factura");
 const Cliente = require("../models/Cliente");
 const Playa = require("../models/Playa");
+const db = require("../config/database");
 const moment = require("moment-timezone");
 const config = require("../config/server");
 
 class VehicleService {
+  // Cobro autoritativo del servidor. Réplica EXACTA de la fórmula del frontend
+  // (playa.component.ts / jsTicketPDF.ts) para que el ticket impreso coincida
+  // con el ticket guardado. Nunca se confía en un monto enviado por el cliente.
+  static computeHours(horaEntrada, horaSalida, toleranciaMin) {
+    const entrada = new Date(horaEntrada).getTime();
+    const salida = new Date(horaSalida).getTime();
+    let difMs = salida - entrada;
+    const tolMs = (parseInt(toleranciaMin) || 0) * 60 * 1000;
+    difMs = difMs > tolMs ? difMs - tolMs : 0;
+    const horas = Math.ceil(difMs / (1000 * 60 * 60));
+    return horas === 0 ? 1 : horas;
+  }
+
+  static computeFare(horaEntrada, horaSalida, tarifa, toleranciaMin) {
+    const horas = this.computeHours(horaEntrada, horaSalida, toleranciaMin);
+    const rate = parseFloat(tarifa) || 0;
+    return Math.round(horas * rate * 100) / 100;
+  }
+
   static getTodayDateRange() {
     const todayStart = moment()
       .tz(config.timezone)
@@ -109,117 +129,143 @@ class VehicleService {
 
   static async processAutoPayment(data) {
     try {
-      const fechaSalida = moment(data.horaSalida)
-        .tz(config.timezone)
-        .format(process.env.DATE_FORMAT || "YYYY-MM-DD HH:mm:ss");
-
-      // Obtener información del auto para conseguir el id_playa
       const auto = await Auto.findById(data.id);
       if (!auto) {
+        return { success: false, message: "Auto not found" };
+      }
+
+      // Idempotencia: si el auto ya tiene salida, ya se cobró. Devolver el
+      // ticket existente en vez de crear uno duplicado (doble clic / reintento).
+      if (auto.hora_salida) {
+        const existing = await Ticket.findByAuto(auto.id_auto);
         return {
-          success: false,
-          message: "Auto not found",
+          success: true,
+          alreadyProcessed: true,
+          data: {
+            documentId: existing?.id_ticket || null,
+            documentType: "ticket",
+            total_pagar: existing ? parseFloat(existing.total_pagar) : null,
+          },
+          message: "Payment already processed",
         };
       }
 
-      // Obtener información de la playa para verificar si requiere facturación
       const playa = await Playa.getById(auto.id_playa);
+      if (!playa) {
+        return { success: false, message: "Playa not found" };
+      }
 
-      let documentId;
-      let documentType;
+      const fechaSalida = moment(data.horaSalida || undefined)
+        .tz(config.timezone)
+        .format("YYYY-MM-DD HH:mm:ss");
 
-      // SIEMPRE crear ticket de venta al procesar pago, independientemente de la facturación
-      documentId = await Ticket.create(
-        data.id,
-        null,
-        null,
-        data.Monto,
-        fechaSalida
+      // Monto calculado en el servidor con la tarifa configurada.
+      const monto = this.computeFare(
+        auto.hora_entrada,
+        data.horaSalida || new Date(),
+        playa.tarifaAuto,
+        playa.tolerancia
       );
-      documentType = "ticket";
+      const nextState = Number.isInteger(parseInt(data.state))
+        ? parseInt(data.state)
+        : 2;
 
-      // Actualizar auto
-      await Auto.updateExitTime(data.id, fechaSalida, data.state);
+      // Ticket + salida en una sola transacción: o ambos o ninguno.
+      const documentId = await db.transaction(async (run) => {
+        const insert = await run(
+          "INSERT INTO Ticket (id_auto, id_moto, id_cliente, total_pagar, fecha_emision) VALUES (?, ?, ?, ?, ?)",
+          [auto.id_auto, null, null, monto, fechaSalida]
+        );
+        await run(
+          "UPDATE Auto SET hora_salida = ?, state = ? WHERE id_auto = ?",
+          [fechaSalida, nextState, auto.id_auto]
+        );
+        return insert.insertId;
+      });
 
       return {
         success: true,
         data: {
           documentId,
-          documentType,
-          requiresInvoicing: playa?.facturacion || false,
+          documentType: "ticket",
+          total_pagar: monto,
+          requiresInvoicing: playa.facturacion || false,
         },
         message: "Payment processed successfully",
       };
     } catch (error) {
       console.error("Error processing auto payment:", error);
-      return {
-        success: false,
-        message: "Error processing payment",
-      };
+      return { success: false, message: "Error processing payment" };
     }
   }
 
   static async processMotoPayment(data) {
     try {
-      const fechaSalida = moment(data.horaSalida)
-        .tz(config.timezone)
-        .format(process.env.DATE_FORMAT || "YYYY-MM-DD HH:mm:ss");
-
-      // Obtener información de la moto para conseguir el id_playa
       const moto = await Moto.findById(data.id);
       if (!moto) {
+        return { success: false, message: "Moto not found" };
+      }
+
+      if (moto.hora_salida) {
+        const existing = await Ticket.findByMoto(moto.id_moto);
         return {
-          success: false,
-          message: "Moto not found",
+          success: true,
+          alreadyProcessed: true,
+          data: {
+            documentId: existing?.id_ticket || null,
+            documentType: "ticket",
+            total_pagar: existing ? parseFloat(existing.total_pagar) : null,
+            id_moto: moto.id_moto,
+          },
+          message: "Payment already processed",
         };
       }
 
-      // Obtener información de la playa para verificar si requiere facturación
       const playa = await Playa.getById(moto.id_playa);
-
-      let documentId;
-      let documentType;
-
-      // SIEMPRE crear ticket de venta al procesar pago, independientemente de la facturación
-      documentId = await Ticket.create(
-        null,
-        data.id,
-        null,
-        data.Monto,
-        fechaSalida
-      );
-      documentType = "ticket";
-
-      // Actualizar moto
-      const updated = await Moto.updateExitTime(
-        data.id,
-        fechaSalida,
-        data.state
-      );
-
-      if (!updated) {
-        return {
-          success: false,
-          message: "Moto not found",
-        };
+      if (!playa) {
+        return { success: false, message: "Playa not found" };
       }
+
+      const fechaSalida = moment(data.horaSalida || undefined)
+        .tz(config.timezone)
+        .format("YYYY-MM-DD HH:mm:ss");
+
+      const monto = this.computeFare(
+        moto.hora_entrada,
+        data.horaSalida || new Date(),
+        playa.tarifaMoto,
+        playa.tolerancia
+      );
+      const nextState = Number.isInteger(parseInt(data.state))
+        ? parseInt(data.state)
+        : 2;
+
+      const documentId = await db.transaction(async (run) => {
+        const insert = await run(
+          "INSERT INTO Ticket (id_auto, id_moto, id_cliente, total_pagar, fecha_emision) VALUES (?, ?, ?, ?, ?)",
+          [null, moto.id_moto, null, monto, fechaSalida]
+        );
+        await run(
+          "UPDATE Moto SET hora_salida = ?, state = ? WHERE id_moto = ?",
+          [fechaSalida, nextState, moto.id_moto]
+        );
+        return insert.insertId;
+      });
 
       return {
         success: true,
         data: {
           documentId,
-          documentType,
-          requiresInvoicing: playa?.facturacion || false,
-          id_moto: data.id,
+          documentType: "ticket",
+          total_pagar: monto,
+          requiresInvoicing: playa.facturacion || false,
+          id_moto: moto.id_moto,
         },
         message: "Moto payment processed successfully",
       };
     } catch (error) {
       console.error("Error processing moto payment:", error);
-      return {
-        success: false,
-        message: "Error processing moto payment",
-      };
+      return { success: false, message: "Error processing moto payment" };
     }
   }
 

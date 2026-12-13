@@ -6,6 +6,10 @@ const config = require("../config/server");
 const moment = require("moment-timezone");
 
 class CameraService {
+  static async getPlayaById(idPlaya) {
+    return Playa.findById(idPlaya);
+  }
+
   static async getPlatesFromCamera(idPlaya) {
     try {
       // Obtener datos de la playa incluyendo configuración de cámara
@@ -98,19 +102,12 @@ class CameraService {
    */
   static async processVehicleDetection(detectionData) {
     try {
-      const { licensePlate, sourceIP, dateTime } = detectionData;
-
-      // Identificar la playa basándose en la IP de la cámara
-      const playa = await this.findPlayaByCamera(sourceIP);
+      const { playa, licensePlate, dateTime } = detectionData;
 
       if (!playa) {
-        return {
-          success: false,
-          message: `No se encontró playa asociada a la IP: ${sourceIP}`,
-        };
+        return { success: false, message: "Playa no autenticada" };
       }
 
-      // Verificar si la playa está abierta
       if (playa.estado !== "abierto") {
         return {
           success: false,
@@ -118,32 +115,37 @@ class CameraService {
         };
       }
 
-      // Generar URL de la imagen consultando la cámara para obtener el picName real
-      const imageUrl = await this.generatePlateImageUrl(
-        sourceIP,
-        dateTime,
-        licensePlate
-      );
+      const placa = licensePlate.toUpperCase();
 
-      // Usar la fecha/hora de la cámara, no del sistema
-      let horaEntrada;
-      if (dateTime) {
-        // Parsear el formato específico de la cámara
-        horaEntrada = this.parseCameraDateTimeToDate(dateTime);
-      } else {
-        // Fallback al sistema solo si no hay dateTime de la cámara
-        horaEntrada = moment().tz(config.timezone).toDate();
+      // Dedup: la Hikvision re-dispara varios eventos por el mismo vehículo
+      // (y al avanzar). Si ya hay un auto de esta placa dentro (sin salida),
+      // devolver ese en vez de crear otra fila cobrable.
+      const active = await Auto.findActiveByPlate(placa, playa.id_playa);
+      if (active) {
+        return {
+          success: true,
+          data: active,
+          duplicate: true,
+          message: "Vehículo ya registrado (evento duplicado ignorado)",
+        };
       }
 
-      const autoData = {
-        id_playa: playa.id_playa,
-        placa: licensePlate.toUpperCase(),
-        horaEntrada: horaEntrada,
-        image: imageUrl,
-        state: 0, // Estado inicial: NO TICKET
-      };
+      const horaEntrada = dateTime
+        ? this.parseCameraDateTimeToDate(dateTime)
+        : moment().tz(config.timezone).toDate();
 
-      const newAuto = await Auto.create(autoData);
+      // Registrar SIN esperar la imagen: la cámara debe recibir respuesta rápida.
+      const newAuto = await Auto.create({
+        id_playa: playa.id_playa,
+        placa,
+        horaEntrada,
+        image: null,
+        state: 0, // Estado inicial: NO TICKET
+      });
+
+      // La foto de la placa se baja en segundo plano (best-effort) para no
+      // bloquear la respuesta ANPR si la cámara está lenta o inalcanzable.
+      this.attachPlateImage(newAuto, playa, dateTime, licensePlate);
 
       return {
         success: true,
@@ -158,13 +160,28 @@ class CameraService {
     }
   }
 
-  static async findPlayaByCamera(sourceIP) {
+  // Baja la imagen de la placa desde la cámara y, si la obtiene, actualiza el
+  // registro y avisa por WebSocket. Nunca lanza: la imagen es opcional.
+  static async attachPlateImage(auto, playa, dateTime, licensePlate) {
     try {
-      // Buscar playa por IP de cámara (incluye fallback interno)
-      const playa = await Playa.findByCameraIP(sourceIP);
-      return playa;
-    } catch (error) {
-      return null;
+      const imageUrl = await this.generatePlateImageUrl(
+        playa,
+        dateTime,
+        licensePlate
+      );
+      if (!imageUrl) return;
+
+      await Auto.updateImage(auto.id_auto, imageUrl);
+
+      if (global.io) {
+        global.io.to(`playa-${playa.id_playa}`).emit("vehicle-image-updated", {
+          id_auto: auto.id_auto,
+          image: imageUrl,
+          id_playa: playa.id_playa,
+        });
+      }
+    } catch (_) {
+      // best-effort: sin imagen no pasa nada
     }
   }
 
@@ -176,18 +193,12 @@ class CameraService {
    * @param {string} licensePlate - Placa detectada para validación
    * @returns {string} - URL completa de la imagen
    */
-  static async generatePlateImageUrl(sourceIP, dateTime, licensePlate) {
+  static async generatePlateImageUrl(playa, dateTime, licensePlate) {
     try {
-      // Obtener configuración de la playa por IP de cámara
-      const playa = await this.findPlayaByCamera(sourceIP);
-      if (!playa) {
-        ("⚠️ No se encontró playa para IP de cámara:", sourceIP);
-        return `http://${sourceIP}:80/doc/ui/images/plate/imagen_no_disponible.jpg`;
+      if (!playa || !playa.cam_url || !playa.cam_user || !playa.cam_password) {
+        return null;
       }
-
-      if (!playa.cam_url || !playa.cam_user || !playa.cam_password) {
-        return `http://${sourceIP}:80/doc/ui/images/plate/imagen_no_disponible.jpg`;
-      }
+      const apiBaseUrl = process.env.API_BASE_URL || "http://localhost:3000";
 
       // Construir XML de solicitud - usar tiempo desde hace 2 horas para asegurar que incluya la detección
       const baseTime = moment()
@@ -234,7 +245,7 @@ class CameraService {
       const plates = parsedXML.Plates?.Plate;
 
       if (!plates) {
-        return `http://${sourceIP}:80/doc/ui/images/plate/sin_placas.jpg`;
+        return null;
       }
 
       // Convertir a array si es un solo elemento
@@ -258,15 +269,12 @@ class CameraService {
       }
 
       if (targetPlate && targetPlate.picName) {
-        // Generar URL usando el endpoint proxy del backend
-        const imageUrl = `http://localhost:3000/api/camera/image/${targetPlate.picName}.jpg?ip=${sourceIP}`;
-
-        return imageUrl;
-      } else {
-        return `http://${sourceIP}:80/doc/ui/images/plate/picname_no_encontrado.jpg`;
+        // El proxy resuelve host y credenciales por id_playa (sin exponer IP).
+        return `${apiBaseUrl}/api/camera/image/${targetPlate.picName}.jpg?id_playa=${playa.id_playa}`;
       }
+      return null;
     } catch (error) {
-      return `http://${sourceIP}:80/doc/ui/images/plate/error_consulta.jpg`;
+      return null;
     }
   }
 
@@ -279,15 +287,18 @@ class CameraService {
    */
   static parseCameraDateTimeToDate(cameraDateTime) {
     try {
-      // Formato de entrada: 20250724T175932-500
-      // Extraer partes: YYYYMMDD T HHMMSS -500
-      const match = cameraDateTime.match(/^(\d{8})T(\d{6})/);
+      if (!cameraDateTime || typeof cameraDateTime !== "string") {
+        return moment().tz(config.timezone).toDate();
+      }
+
+      // Formato de entrada: 20250724T175932-500  (últimos dígitos = offset UTC)
+      const match = cameraDateTime.match(/^(\d{8})T(\d{6})([+-]\d{2,4})?/);
 
       if (match) {
         const datePart = match[1]; // 20250724
         const timePart = match[2]; // 175932
+        const rawOffset = match[3]; // -500 / -0500 / undefined
 
-        // Convertir a formato ISO: YYYY-MM-DDTHH:mm:ss
         const year = datePart.substring(0, 4);
         const month = datePart.substring(4, 6);
         const day = datePart.substring(6, 8);
@@ -295,8 +306,19 @@ class CameraService {
         const minute = timePart.substring(2, 4);
         const second = timePart.substring(4, 6);
 
-        const isoString = `${year}-${month}-${day}T${hour}:${minute}:${second}`;
-        const date = moment(isoString, "YYYY-MM-DDTHH:mm:ss", true);
+        // Normalizar el offset (-500 → -05:00) y respetarlo para no perder
+        // hasta 5 horas si el servidor no está en zona Lima.
+        let offset = config.timezone;
+        if (rawOffset) {
+          const sign = rawOffset[0];
+          const digits = rawOffset.slice(1).padStart(4, "0");
+          offset = `${sign}${digits.slice(0, 2)}:${digits.slice(2)}`;
+        }
+
+        const iso = `${year}-${month}-${day}T${hour}:${minute}:${second}`;
+        const date = rawOffset
+          ? moment.parseZone(`${iso}${offset}`)
+          : moment.tz(iso, config.timezone);
 
         if (date.isValid()) {
           return date.toDate();

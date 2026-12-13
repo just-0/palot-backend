@@ -1,11 +1,21 @@
-const Admin = require("../models/Admin");
 const config = require("../config/server");
-const { PrismaClient } = require("@prisma/client");
+const prisma = require("../config/prisma");
 const bcrypt = require("bcrypt");
-
-const prisma = new PrismaClient();
+const jwt = require("jsonwebtoken");
 
 class AuthService {
+  static signToken(user) {
+    return jwt.sign(
+      { sub: String(user.id), type: user.tipo, nombre: user.nombre },
+      config.jwt.secret,
+      { expiresIn: config.jwt.expiresIn }
+    );
+  }
+
+  static verifyToken(token) {
+    return jwt.verify(token, config.jwt.secret);
+  }
+
   static async login(username, password) {
     try {
       if (!username || !password) {
@@ -20,12 +30,7 @@ class AuthService {
       let user = await prisma.admin.findUnique({
         where: { nombre: username },
         include: {
-          Playa: {
-            select: {
-              id_playa: true,
-              nombre: true,
-            },
-          },
+          Playa: { select: { id_playa: true, nombre: true } },
         },
       });
 
@@ -39,12 +44,7 @@ class AuthService {
           include: {
             Trabaja: {
               include: {
-                Playa: {
-                  select: {
-                    id_playa: true,
-                    nombre: true,
-                  },
-                },
+                Playa: { select: { id_playa: true, nombre: true } },
               },
             },
           },
@@ -60,15 +60,9 @@ class AuthService {
         };
       }
 
-      // Verificar contraseña (usando bcrypt para nuevos usuarios, string directo para compatibilidad)
-      let passwordValid = false;
-      try {
-        passwordValid = await bcrypt.compare(password, user.hashed);
-      } catch (error) {
-        // Fallback para contraseñas sin hash (compatibilidad)
-        passwordValid = password === user.hashed;
-      }
-
+      // Solo bcrypt. Sin fallback en texto plano: una contraseña sin hash válido
+      // es una cuenta que debe re-crearse, no una que se acepta a ciegas.
+      const passwordValid = await bcrypt.compare(password, user.hashed);
       if (!passwordValid) {
         return {
           success: false,
@@ -77,23 +71,25 @@ class AuthService {
         };
       }
 
-      // Preparar información de playas según el tipo de usuario
       if (userType === "admin") {
         userPlayas = user.Playa || [];
       } else {
         userPlayas = user.Trabaja ? user.Trabaja.map((t) => t.Playa) : [];
       }
 
+      const publicUser = {
+        id: userType === "admin" ? user.nombre : user.id_empleado,
+        nombre: user.nombre,
+        tipo: userType,
+        playas: userPlayas,
+        numDias: userType === "empleado" ? user.numDias : null,
+      };
+
       return {
         success: true,
         message: "Login successful",
-        user: {
-          id: userType === "admin" ? user.nombre : user.id_empleado,
-          nombre: user.nombre,
-          tipo: userType,
-          playas: userPlayas,
-          numDias: userType === "empleado" ? user.numDias : null,
-        },
+        token: this.signToken(publicUser),
+        user: publicUser,
       };
     } catch (error) {
       console.error("Login error:", error);

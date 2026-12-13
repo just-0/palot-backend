@@ -1,7 +1,7 @@
-const { PrismaClient } = require('@prisma/client');
+const prisma = require('../config/prisma');
 const bcrypt = require('bcrypt');
 
-const prisma = new PrismaClient();
+const VALID_TIPOS = ['admin', 'empleado'];
 
 class UserController {
   // Obtener todos los usuarios (solo para admin)
@@ -74,6 +74,13 @@ class UserController {
         });
       }
 
+      if (!VALID_TIPOS.includes(tipo)) {
+        return res.status(400).json({
+          success: false,
+          message: "tipo debe ser 'admin' o 'empleado'"
+        });
+      }
+
       // Hash de la contraseña
       const hashedPassword = await bcrypt.hash(password, 10);
 
@@ -115,6 +122,12 @@ class UserController {
         data: newUser
       });
     } catch (error) {
+      if (error.code === 'P2002') {
+        return res.status(400).json({
+          success: false,
+          message: 'Ya existe un usuario con ese nombre'
+        });
+      }
       console.error('Error creating user:', error);
       res.status(500).json({
         success: false,
@@ -127,9 +140,19 @@ class UserController {
   static async updateUser(req, res) {
     try {
       const { id } = req.params;
-      const { nombre, password, playasAsignadas, tipo } = req.body;
+      // tipo viene en la ruta (/:id/:tipo); cae al body por compatibilidad.
+      const tipo = req.params.tipo || req.body.tipo;
+      const { nombre, password, playasAsignadas } = req.body;
 
-      let updateData = { nombre };
+      if (!VALID_TIPOS.includes(tipo)) {
+        return res.status(400).json({
+          success: false,
+          message: "tipo debe ser 'admin' o 'empleado'"
+        });
+      }
+
+      let updateData = {};
+      if (nombre) updateData.nombre = nombre;
 
       // Si se proporciona nueva contraseña, hashearla
       if (password) {

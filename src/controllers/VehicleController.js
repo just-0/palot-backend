@@ -4,7 +4,7 @@ const config = require('../config/server');
 class VehicleController {
   static async getAutos(req, res) {
     try {
-      const idPlaya = req.query.idPlaya;
+      const idPlaya = req.query.idPlaya || req.query.id_playa;
       const result = await VehicleService.getAutos(idPlaya);
 
       if (result.success) {
@@ -26,7 +26,7 @@ class VehicleController {
 
   static async getMotos(req, res) {
     try {
-      const idPlaya = req.query.idPlaya;
+      const idPlaya = req.query.idPlaya || req.query.id_playa;
       const result = await VehicleService.getMotos(idPlaya);
 
       if (result.success) {
@@ -49,8 +49,16 @@ class VehicleController {
   static async updateAutoState(req, res) {
     try {
       const id = req.params.id_auto;
-      const state = req.body.state || req.query.state;
-      
+      // `??` en vez de `||`: state=0 es válido y no debe caer al query param.
+      const rawState = req.body.state ?? req.query.state;
+      const state = parseInt(rawState);
+      if (rawState === undefined || rawState === null || isNaN(state)) {
+        return res.status(config.httpCodes.BAD_REQUEST).json({
+          success: false,
+          message: "state must be a number",
+        });
+      }
+
       const result = await VehicleService.updateAutoState(id, state);
 
       if (result.success) {
@@ -72,8 +80,15 @@ class VehicleController {
   static async updateMotoState(req, res) {
     try {
       const id = req.params.id_moto;
-      const state = req.body.state || req.query.state;
-      
+      const rawState = req.body.state ?? req.query.state;
+      const state = parseInt(rawState);
+      if (rawState === undefined || rawState === null || isNaN(state)) {
+        return res.status(config.httpCodes.BAD_REQUEST).json({
+          success: false,
+          message: "state must be a number",
+        });
+      }
+
       const result = await VehicleService.updateMotoState(id, state);
 
       if (result.success) {

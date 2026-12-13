@@ -11,6 +11,28 @@ class Ticket {
     }
   }
 
+  static async findByAuto(idAuto) {
+    try {
+      const query =
+        "SELECT * FROM Ticket WHERE id_auto = ? ORDER BY id_ticket DESC LIMIT 1";
+      const results = await db.query(query, [idAuto]);
+      return results.length > 0 ? results[0] : null;
+    } catch (error) {
+      throw new Error(`Error finding ticket by auto: ${error.message}`);
+    }
+  }
+
+  static async findByMoto(idMoto) {
+    try {
+      const query =
+        "SELECT * FROM Ticket WHERE id_moto = ? ORDER BY id_ticket DESC LIMIT 1";
+      const results = await db.query(query, [idMoto]);
+      return results.length > 0 ? results[0] : null;
+    } catch (error) {
+      throw new Error(`Error finding ticket by moto: ${error.message}`);
+    }
+  }
+
   static async getByPlayaAndDate(idPlaya, startDate, endDate) {
     try {
       const query = `

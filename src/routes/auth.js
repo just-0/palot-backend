@@ -1,21 +1,15 @@
-const express = require('express');
-const AuthController = require('../controllers/AuthController');
-const { validateLogin } = require('../middleware/validation');
+const express = require("express");
+const AuthController = require("../controllers/AuthController");
+const { validateLogin } = require("../middleware/validation");
+const { loginLimiter } = require("../middleware/rateLimit");
 
 const router = express.Router();
 
 /**
  * @route POST /api/auth/login
- * @desc Authenticate user
- * @access Public
+ * @desc Authenticate user, returns a signed JWT
+ * @access Public (rate-limited)
  */
-router.post('/login', validateLogin, AuthController.login);
-
-/**
- * @route GET /api/auth/check-users
- * @desc Check existing users (temporary endpoint)
- * @access Public
- */
-router.get('/check-users', AuthController.checkUsers);
+router.post("/login", loginLimiter, validateLogin, AuthController.login);
 
 module.exports = router;
