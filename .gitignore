@@ -130,3 +130,6 @@ dist
 .pnp.*
 
 /src/generated/prisma
+
+# Uploaded playa photos
+uploads/

@@ -31,6 +31,7 @@ model Playa {
   cam_user     String? // Usuario de la cámara
   cam_password String? // Contraseña de la cámara
   cam_token    String? // Secreto que la cámara envía para identificar su playa (push ANPR)
+  image        String? // Ruta pública de la foto de la playa (/uploads/playas/...)
   Auto         Auto[]
   Moto         Moto[]
   Admin        Admin     @relation("AdminPlaya", fields: [nombre_admin], references: [nombre])

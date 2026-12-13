@@ -1,5 +1,6 @@
 const config = require("../config/server");
 const prisma = require("../config/prisma");
+const PlayaImageService = require("../services/PlayaImageService");
 
 class PlayaController {
   static async getAllPlayas(req, res) {
@@ -15,6 +16,7 @@ class PlayaController {
             id_playa: true,
             nombre: true,
             direccion: true,
+            image: true,
             tarifaAuto: true,
             tarifaMoto: true,
             tolerancia: true,
@@ -46,6 +48,7 @@ class PlayaController {
                 id_playa: true,
                 nombre: true,
                 direccion: true,
+                image: true,
                 tarifaAuto: true,
                 tarifaMoto: true,
                 tolerancia: true,
@@ -249,6 +252,11 @@ class PlayaController {
       // Transacción: borrar toda la contabilidad ligada a la playa antes de la
       // playa misma. Se incluyen Ticket y Factura (antes quedaban huérfanos con
       // id_auto/id_moto = NULL y desaparecían de todos los reportes).
+      const existing = await prisma.playa.findUnique({
+        where: { id_playa: playaId },
+        select: { image: true },
+      });
+
       await prisma.$transaction(async (tx) => {
         const autos = await tx.auto.findMany({
           where: { id_playa: playaId },
@@ -284,6 +292,9 @@ class PlayaController {
         await tx.trabaja.deleteMany({ where: { id_playa: playaId } });
         await tx.playa.delete({ where: { id_playa: playaId } });
       });
+
+      // The photo goes only after the playa row is really gone.
+      await PlayaImageService.remove(existing?.image);
 
       res.status(config.httpCodes.OK).json({
         success: true,
@@ -460,6 +471,89 @@ class PlayaController {
       res.status(config.httpCodes.INTERNAL_ERROR).json({
         success: false,
         message: "Error al regenerar el token de cámara",
+      });
+    }
+  }
+
+  // Replaces the playa's photo. The body is the image itself (JPG, PNG or WebP).
+  static async uploadImage(req, res) {
+    try {
+      const playaId = parseInt(req.params.id);
+      const buffer = req.body;
+
+      if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+        return res.status(config.httpCodes.BAD_REQUEST).json({
+          success: false,
+          message: "Envía una imagen JPG, PNG o WebP",
+        });
+      }
+      if (buffer.length > PlayaImageService.MAX_BYTES) {
+        return res.status(413).json({
+          success: false,
+          message: "La imagen supera los 5 MB",
+        });
+      }
+      if (!PlayaImageService.detectExtension(buffer)) {
+        return res.status(config.httpCodes.BAD_REQUEST).json({
+          success: false,
+          message: "El archivo no es una imagen JPG, PNG o WebP",
+        });
+      }
+
+      const playa = await prisma.playa.findUnique({
+        where: { id_playa: playaId },
+        select: { image: true },
+      });
+      if (!playa) {
+        return res.status(config.httpCodes.NOT_FOUND).json({
+          success: false,
+          message: "Playa no encontrada",
+        });
+      }
+
+      const image = await PlayaImageService.save(playaId, buffer);
+      await prisma.playa.update({
+        where: { id_playa: playaId },
+        data: { image },
+      });
+      await PlayaImageService.remove(playa.image);
+
+      res.status(config.httpCodes.OK).json({ success: true, image });
+    } catch (error) {
+      console.error("Upload playa image error:", error);
+      res.status(config.httpCodes.INTERNAL_ERROR).json({
+        success: false,
+        message: "Error al guardar la imagen",
+      });
+    }
+  }
+
+  static async deleteImage(req, res) {
+    try {
+      const playaId = parseInt(req.params.id);
+      const playa = await prisma.playa.findUnique({
+        where: { id_playa: playaId },
+        select: { image: true },
+      });
+      if (!playa) {
+        return res.status(config.httpCodes.NOT_FOUND).json({
+          success: false,
+          message: "Playa no encontrada",
+        });
+      }
+
+      await prisma.playa.update({
+        where: { id_playa: playaId },
+        data: { image: null },
+      });
+      await PlayaImageService.remove(playa.image);
+
+      res.status(config.httpCodes.OK).json({ success: true, image: null });
+    } catch (error) {
+      console.error("Delete playa image error:", error);
+      res.status(config.httpCodes.INTERNAL_ERROR).json({
+        success: false,
+        message: "Error al quitar la imagen",
       });
     }
   }

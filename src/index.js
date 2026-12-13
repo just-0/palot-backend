@@ -36,7 +36,9 @@ const {
   checkMotoPlayaAccess,
 } = require("./middleware/auth");
 const { authenticateCamera } = require("./middleware/cameraAuth");
+const { imageBody } = require("./middleware/imageUpload");
 const CameraService = require("./services/CameraService");
+const PlayaImageService = require("./services/PlayaImageService");
 
 // Create Express app and HTTP server
 const app = express();
@@ -131,6 +133,18 @@ app.use(express.raw({ type: "image/jpeg", limit: "10mb" }));
 app.use(express.raw({ type: "image/png", limit: "10mb" }));
 app.use(express.raw({ type: "application/octet-stream", limit: "10mb" }));
 
+// Uploaded playa photos: public, read-only. File names are random and never
+// reused, so browsers may cache them for good.
+app.use(
+  "/uploads",
+  express.static(PlayaImageService.UPLOADS_ROOT, {
+    index: false,
+    dotfiles: "ignore",
+    maxAge: "30d",
+    immutable: true,
+  })
+);
+
 // API Routes (new endpoints)
 app.use("/api", routes);
 
@@ -157,6 +171,8 @@ app.post("/playas", authenticateUser, requireAdmin, PlayaController.createPlaya)
 app.put("/playas/:id", authenticateUser, requireAdmin, PlayaController.updatePlaya);
 app.delete("/playas/:id", authenticateUser, requireAdmin, PlayaController.deletePlaya);
 app.post("/playas/:id/regenerate-cam-token", authenticateUser, requireAdmin, PlayaController.regenerateCamToken);
+app.put("/playas/:id/image", authenticateUser, requireAdmin, imageBody, PlayaController.uploadImage);
+app.delete("/playas/:id/image", authenticateUser, requireAdmin, PlayaController.deleteImage);
 app.post("/playas/:id/abrir", authenticateUser, checkPlayaAccess, PlayaController.abrirPlaya);
 app.post("/playas/:id/cerrar", authenticateUser, checkPlayaAccess, PlayaController.cerrarPlaya);
 

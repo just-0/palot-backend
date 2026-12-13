@@ -1,6 +1,7 @@
 const express = require('express');
 const PlayaController = require('../controllers/PlayaController');
 const { authenticateUser, requireAdmin, checkPlayaAccess } = require('../middleware/auth');
+const { imageBody } = require('../middleware/imageUpload');
 
 const router = express.Router();
 
@@ -38,6 +39,20 @@ router.delete('/:id', authenticateUser, requireAdmin, PlayaController.deletePlay
  * @access Private - Admin
  */
 router.post('/:id/regenerate-cam-token', authenticateUser, requireAdmin, PlayaController.regenerateCamToken);
+
+/**
+ * @route PUT /api/playas/:id/image
+ * @desc Replace the playa photo; the body is the image (JPG, PNG or WebP, max 5 MB)
+ * @access Private - Admin
+ */
+router.put('/:id/image', authenticateUser, requireAdmin, imageBody, PlayaController.uploadImage);
+
+/**
+ * @route DELETE /api/playas/:id/image
+ * @desc Remove the playa photo
+ * @access Private - Admin
+ */
+router.delete('/:id/image', authenticateUser, requireAdmin, PlayaController.deleteImage);
 
 /**
  * @route GET /api/playas/:id
