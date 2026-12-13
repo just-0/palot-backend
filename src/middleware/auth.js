@@ -1,6 +1,8 @@
 const config = require("../config/server");
 const prisma = require("../config/prisma");
 const AuthService = require("../services/AuthService");
+const Auto = require("../models/Auto");
+const Moto = require("../models/Moto");
 
 // Verifica el JWT firmado en el header Authorization: Bearer <token>.
 // Las claims van firmadas, así que se confía en ellas sin golpear la DB por
@@ -61,6 +63,32 @@ const requireAdmin = (req, res, next) => {
   next();
 };
 
+// Single source of truth for "may this user act on this playa?".
+// An admin only on playas they own; an empleado only on playas they are
+// assigned to (Trabaja). Any other user type is denied.
+const userCanAccessPlaya = async (user, playaId) => {
+  if (!user || isNaN(playaId)) return false;
+
+  if (user.type === "admin") {
+    const playa = await prisma.playa.findFirst({
+      where: { id_playa: playaId, nombre_admin: user.id },
+    });
+    return !!playa;
+  }
+
+  if (user.type === "empleado") {
+    const trabaja = await prisma.trabaja.findFirst({
+      where: {
+        id_empleado: parseInt(user.id),
+        id_playa: playaId,
+      },
+    });
+    return !!trabaja;
+  }
+
+  return false;
+};
+
 // Verifica que el usuario tenga acceso a la playa objetivo.
 // Las rutas declaran :id, por eso se lee req.params.id (además de query/body).
 const checkPlayaAccess = async (req, res, next) => {
@@ -80,30 +108,16 @@ const checkPlayaAccess = async (req, res, next) => {
       });
     }
 
-    if (req.user.type === "admin") {
-      const playa = await prisma.playa.findFirst({
-        where: { id_playa: playaId, nombre_admin: req.user.id },
+    if (!(await userCanAccessPlaya(req.user, playaId))) {
+      return res.status(config.httpCodes.FORBIDDEN).json({
+        success: false,
+        message: "Access denied to this playa",
       });
-      if (!playa) {
-        return res.status(config.httpCodes.FORBIDDEN).json({
-          success: false,
-          message: "Access denied to this playa",
-        });
-      }
-    } else if (req.user.type === "empleado") {
-      const trabaja = await prisma.trabaja.findFirst({
-        where: {
-          id_empleado: parseInt(req.user.id),
-          id_playa: playaId,
-        },
-      });
-      if (!trabaja) {
-        return res.status(config.httpCodes.FORBIDDEN).json({
-          success: false,
-          message: "Access denied to this playa",
-        });
-      }
     }
+
+    // The playa id that was actually verified. Handlers that write must use
+    // this value, never re-read a playa id from the request.
+    req.playaId = playaId;
 
     next();
   } catch (error) {
@@ -115,8 +129,53 @@ const checkPlayaAccess = async (req, res, next) => {
   }
 };
 
+// For routes that identify a vehicle by id (state updates, payments). The
+// playa is resolved from the vehicle row in the DB, so a client-supplied playa
+// id is never trusted. `model` is the Auto or Moto model.
+const checkVehiclePlayaAccess = (model, label) => async (req, res, next) => {
+  try {
+    const raw = req.params.id_auto || req.params.id_moto || req.body.id;
+    const vehicleId = parseInt(raw);
+    if (!raw || isNaN(vehicleId)) {
+      return res.status(config.httpCodes.BAD_REQUEST).json({
+        success: false,
+        message: "Vehicle ID is required",
+      });
+    }
+
+    const vehicle = await model.findById(vehicleId);
+    if (!vehicle) {
+      return res.status(config.httpCodes.NOT_FOUND).json({
+        success: false,
+        message: `${label} not found`,
+      });
+    }
+
+    if (!(await userCanAccessPlaya(req.user, parseInt(vehicle.id_playa)))) {
+      return res.status(config.httpCodes.FORBIDDEN).json({
+        success: false,
+        message: "Access denied to this playa",
+      });
+    }
+
+    // The ids that were actually verified; handlers must act on these.
+    req.vehicleId = vehicleId;
+    req.playaId = vehicle.id_playa;
+
+    next();
+  } catch (error) {
+    console.error("Vehicle playa access check error:", error);
+    res.status(config.httpCodes.INTERNAL_ERROR).json({
+      success: false,
+      message: "Access verification error",
+    });
+  }
+};
+
 module.exports = {
   authenticateUser,
   requireAdmin,
   checkPlayaAccess,
+  checkAutoPlayaAccess: checkVehiclePlayaAccess(Auto, "Auto"),
+  checkMotoPlayaAccess: checkVehiclePlayaAccess(Moto, "Moto"),
 };

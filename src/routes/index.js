@@ -4,7 +4,12 @@ const playaRoutes = require("./playas");
 const vehicleRoutes = require("./vehicles");
 const cameraRoutes = require("./camera");
 const userRoutes = require("./users");
-const { authenticateUser, checkPlayaAccess } = require("../middleware/auth");
+const {
+  authenticateUser,
+  checkPlayaAccess,
+  checkAutoPlayaAccess,
+  checkMotoPlayaAccess,
+} = require("../middleware/auth");
 
 const router = express.Router();
 
@@ -29,19 +34,23 @@ const AuthController = require("../controllers/AuthController");
 const PlayaController = require("../controllers/PlayaController");
 const VehicleController = require("../controllers/VehicleController");
 const CameraController = require("../controllers/CameraController");
-const { validateLogin, validatePlayaId } = require("../middleware/validation");
+const {
+  validateLogin,
+  validatePlayaId,
+  validateManualVehicle,
+} = require("../middleware/validation");
 const { loginLimiter } = require("../middleware/rateLimit");
 
 router.post("/login", loginLimiter, validateLogin, AuthController.login);
 router.get("/showPlayas", authenticateUser, PlayaController.getAllPlayas);
 router.get("/getPlacas", authenticateUser, validatePlayaId, checkPlayaAccess, VehicleController.getAutos);
 router.get("/getPlacasMotos", authenticateUser, validatePlayaId, checkPlayaAccess, VehicleController.getMotos);
-router.put("/updateStateAuto/:id_auto", authenticateUser, VehicleController.updateAutoState);
-router.put("/updateStateMoto/:id_moto", authenticateUser, VehicleController.updateMotoState);
-router.put("/carroPagoTicketVenta", authenticateUser, VehicleController.processAutoPayment);
-router.put("/motoPagoTicketVenta", authenticateUser, VehicleController.processMotoPayment);
-router.put("/createManualCar", authenticateUser, VehicleController.createManualAuto);
-router.put("/createManualBike", authenticateUser, VehicleController.createManualMoto);
+router.put("/updateStateAuto/:id_auto", authenticateUser, checkAutoPlayaAccess, VehicleController.updateAutoState);
+router.put("/updateStateMoto/:id_moto", authenticateUser, checkMotoPlayaAccess, VehicleController.updateMotoState);
+router.put("/carroPagoTicketVenta", authenticateUser, checkAutoPlayaAccess, VehicleController.processAutoPayment);
+router.put("/motoPagoTicketVenta", authenticateUser, checkMotoPlayaAccess, VehicleController.processMotoPayment);
+router.put("/createManualCar", authenticateUser, validateManualVehicle, checkPlayaAccess, VehicleController.createManualAuto);
+router.put("/createManualBike", authenticateUser, validateManualVehicle, checkPlayaAccess, VehicleController.createManualMoto);
 router.get("/getBoletas", authenticateUser, validatePlayaId, checkPlayaAccess, VehicleController.getBoletas);
 router.get("/api/ISAPI/Traffic/channels/1/vehicleDetect/plates", authenticateUser, validatePlayaId, checkPlayaAccess, CameraController.getPlatesFromCamera);
 

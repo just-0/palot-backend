@@ -53,6 +53,7 @@ const serverConfig = {
     UNAUTHORIZED: parseInt(process.env.HTTP_UNAUTHORIZED) || 401,
     FORBIDDEN: parseInt(process.env.HTTP_FORBIDDEN) || 403,
     NOT_FOUND: parseInt(process.env.HTTP_NOT_FOUND) || 404,
+    CONFLICT: parseInt(process.env.HTTP_CONFLICT) || 409,
     INTERNAL_ERROR: parseInt(process.env.HTTP_INTERNAL_ERROR) || 500,
   },
 

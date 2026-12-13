@@ -1,10 +1,23 @@
 const VehicleService = require('../services/VehicleService');
 const config = require('../config/server');
 
+// Maps a failed service result to an HTTP status.
+const failureStatus = (result) => {
+  if (result.code === 'INVALID_STATE') return config.httpCodes.BAD_REQUEST;
+  if (result.code === 'INVALID_TRANSITION' || result.code === 'PLAYA_CLOSED') {
+    return config.httpCodes.CONFLICT;
+  }
+  if (result.code === 'PLAYA_NOT_FOUND') return config.httpCodes.NOT_FOUND;
+  if ((result.message || '').includes('not found')) {
+    return config.httpCodes.NOT_FOUND;
+  }
+  return config.httpCodes.INTERNAL_ERROR;
+};
+
 class VehicleController {
   static async getAutos(req, res) {
     try {
-      const idPlaya = req.query.idPlaya || req.query.id_playa;
+      const idPlaya = req.playaId ?? (req.query.idPlaya || req.query.id_playa);
       const result = await VehicleService.getAutos(idPlaya);
 
       if (result.success) {
@@ -26,7 +39,7 @@ class VehicleController {
 
   static async getMotos(req, res) {
     try {
-      const idPlaya = req.query.idPlaya || req.query.id_playa;
+      const idPlaya = req.playaId ?? (req.query.idPlaya || req.query.id_playa);
       const result = await VehicleService.getMotos(idPlaya);
 
       if (result.success) {
@@ -48,7 +61,8 @@ class VehicleController {
 
   static async updateAutoState(req, res) {
     try {
-      const id = req.params.id_auto;
+      // Prefer the id the access middleware verified.
+      const id = req.vehicleId ?? req.params.id_auto;
       // `??` en vez de `||`: state=0 es válido y no debe caer al query param.
       const rawState = req.body.state ?? req.query.state;
       const state = parseInt(rawState);
@@ -64,9 +78,7 @@ class VehicleController {
       if (result.success) {
         res.status(config.httpCodes.OK).json(result);
       } else {
-        const statusCode = result.message.includes('not found') ? 
-          config.httpCodes.NOT_FOUND : config.httpCodes.INTERNAL_ERROR;
-        res.status(statusCode).json(result);
+        res.status(failureStatus(result)).json(result);
       }
     } catch (error) {
       console.error('Update auto state controller error:', error);
@@ -79,7 +91,7 @@ class VehicleController {
 
   static async updateMotoState(req, res) {
     try {
-      const id = req.params.id_moto;
+      const id = req.vehicleId ?? req.params.id_moto;
       const rawState = req.body.state ?? req.query.state;
       const state = parseInt(rawState);
       if (rawState === undefined || rawState === null || isNaN(state)) {
@@ -94,9 +106,7 @@ class VehicleController {
       if (result.success) {
         res.status(config.httpCodes.OK).json(result);
       } else {
-        const statusCode = result.message.includes('not found') ? 
-          config.httpCodes.NOT_FOUND : config.httpCodes.INTERNAL_ERROR;
-        res.status(statusCode).json(result);
+        res.status(failureStatus(result)).json(result);
       }
     } catch (error) {
       console.error('Update moto state controller error:', error);
@@ -109,12 +119,16 @@ class VehicleController {
 
   static async processAutoPayment(req, res) {
     try {
-      const result = await VehicleService.processAutoPayment(req.body);
+      // Act on the vehicle id the access middleware verified.
+      const result = await VehicleService.processAutoPayment({
+        ...req.body,
+        id: req.vehicleId ?? req.body.id,
+      });
 
       if (result.success) {
         res.status(config.httpCodes.OK).json(result.data);
       } else {
-        res.status(config.httpCodes.INTERNAL_ERROR).json({
+        res.status(failureStatus(result)).json({
           success: false,
           message: result.message
         });
@@ -130,14 +144,15 @@ class VehicleController {
 
   static async processMotoPayment(req, res) {
     try {
-      const result = await VehicleService.processMotoPayment(req.body);
+      const result = await VehicleService.processMotoPayment({
+        ...req.body,
+        id: req.vehicleId ?? req.body.id,
+      });
 
       if (result.success) {
         res.status(config.httpCodes.OK).json(result.data);
       } else {
-        const statusCode = result.message.includes('not found') ? 
-          config.httpCodes.NOT_FOUND : config.httpCodes.INTERNAL_ERROR;
-        res.status(statusCode).json({
+        res.status(failureStatus(result)).json({
           success: false,
           message: result.message
         });
@@ -153,13 +168,18 @@ class VehicleController {
 
   static async createManualAuto(req, res) {
     try {
-      const result = await VehicleService.createManualAuto(req.body);
+      // Create in the playa the access middleware verified.
+      const result = await VehicleService.createManualAuto({
+        ...req.body,
+        id_playa: req.playaId ?? req.body.id_playa,
+      });
 
       if (result.success) {
         res.status(config.httpCodes.CREATED).json(result.data);
       } else {
-        res.status(config.httpCodes.INTERNAL_ERROR).json({
+        res.status(failureStatus(result)).json({
           success: false,
+          code: result.code,
           message: result.message
         });
       }
@@ -174,13 +194,17 @@ class VehicleController {
 
   static async createManualMoto(req, res) {
     try {
-      const result = await VehicleService.createManualMoto(req.body);
+      const result = await VehicleService.createManualMoto({
+        ...req.body,
+        id_playa: req.playaId ?? req.body.id_playa,
+      });
 
       if (result.success) {
         res.status(config.httpCodes.CREATED).json(result.data);
       } else {
-        res.status(config.httpCodes.INTERNAL_ERROR).json({
+        res.status(failureStatus(result)).json({
           success: false,
+          code: result.code,
           message: result.message
         });
       }

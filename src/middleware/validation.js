@@ -60,13 +60,15 @@ const validateVehicleId = (req, res, next) => {
   next();
 };
 
+// `horaEntrada` is still accepted in the body for backward compatibility but is
+// ignored: the entry time is always stamped with the server clock.
 const validateManualVehicle = (req, res, next) => {
-  const { placa, id_playa, horaEntrada, state } = req.body;
+  const { placa, id_playa, state } = req.body;
 
-  if (!placa || !id_playa || !horaEntrada || state === undefined) {
+  if (!placa || !id_playa || state === undefined) {
     return res.status(config.httpCodes.BAD_REQUEST).json({
       success: false,
-      message: 'All fields are required: placa, id_playa, horaEntrada, state'
+      message: 'All fields are required: placa, id_playa, state'
     });
   }
 
@@ -81,6 +83,15 @@ const validateManualVehicle = (req, res, next) => {
     return res.status(config.httpCodes.BAD_REQUEST).json({
       success: false,
       message: 'id_playa and state must be numbers'
+    });
+  }
+
+  // A manual entry can only be created as "no ticket" (0) or "entry ticket
+  // printed" (1). Paid (2) is reached only through the payment endpoints.
+  if (![0, 1].includes(parseInt(state))) {
+    return res.status(config.httpCodes.BAD_REQUEST).json({
+      success: false,
+      message: 'state must be 0 or 1'
     });
   }
 

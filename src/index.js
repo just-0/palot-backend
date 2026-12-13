@@ -22,12 +22,18 @@ const PlayaController = require("./controllers/PlayaController");
 const VehicleController = require("./controllers/VehicleController");
 const CameraController = require("./controllers/CameraController");
 const UserController = require("./controllers/UserController");
-const { validateLogin, validatePlayaId } = require("./middleware/validation");
+const {
+  validateLogin,
+  validatePlayaId,
+  validateManualVehicle,
+} = require("./middleware/validation");
 const { loginLimiter } = require("./middleware/rateLimit");
 const {
   authenticateUser,
   requireAdmin,
   checkPlayaAccess,
+  checkAutoPlayaAccess,
+  checkMotoPlayaAccess,
 } = require("./middleware/auth");
 const { authenticateCamera } = require("./middleware/cameraAuth");
 const CameraService = require("./services/CameraService");
@@ -157,12 +163,13 @@ app.post("/playas/:id/cerrar", authenticateUser, checkPlayaAccess, PlayaControll
 // Vehicles (authenticated; playa-scoped reads verify access)
 app.get("/getPlacas", authenticateUser, validatePlayaId, checkPlayaAccess, VehicleController.getAutos);
 app.get("/getPlacasMotos", authenticateUser, validatePlayaId, checkPlayaAccess, VehicleController.getMotos);
-app.put("/updateStateAuto/:id_auto", authenticateUser, VehicleController.updateAutoState);
-app.put("/updateStateMoto/:id_moto", authenticateUser, VehicleController.updateMotoState);
-app.put("/carroPagoTicketVenta", authenticateUser, VehicleController.processAutoPayment);
-app.put("/motoPagoTicketVenta", authenticateUser, VehicleController.processMotoPayment);
-app.put("/createManualCar", authenticateUser, VehicleController.createManualAuto);
-app.put("/createManualBike", authenticateUser, VehicleController.createManualMoto);
+// Routes that take a vehicle id resolve the playa from the vehicle row itself.
+app.put("/updateStateAuto/:id_auto", authenticateUser, checkAutoPlayaAccess, VehicleController.updateAutoState);
+app.put("/updateStateMoto/:id_moto", authenticateUser, checkMotoPlayaAccess, VehicleController.updateMotoState);
+app.put("/carroPagoTicketVenta", authenticateUser, checkAutoPlayaAccess, VehicleController.processAutoPayment);
+app.put("/motoPagoTicketVenta", authenticateUser, checkMotoPlayaAccess, VehicleController.processMotoPayment);
+app.put("/createManualCar", authenticateUser, validateManualVehicle, checkPlayaAccess, VehicleController.createManualAuto);
+app.put("/createManualBike", authenticateUser, validateManualVehicle, checkPlayaAccess, VehicleController.createManualMoto);
 app.get("/getBoletas", authenticateUser, validatePlayaId, checkPlayaAccess, VehicleController.getBoletas);
 app.get(
   "/api/ISAPI/Traffic/channels/1/vehicleDetect/plates",

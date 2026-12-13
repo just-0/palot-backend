@@ -81,12 +81,31 @@ class VehicleService {
 
   static async updateAutoState(id, state) {
     try {
-      const updated = await Auto.updateState(id, state);
+      // The only transition allowed here is "entry ticket printed" (-> 1).
+      // Paid (2) is set exclusively by the payment flow, together with its
+      // Ticket row, so this endpoint can never mark a vehicle as paid.
+      if (state !== 1) {
+        return {
+          success: false,
+          code: "INVALID_STATE",
+          message: "Only state 1 (entry ticket printed) can be set",
+        };
+      }
 
-      if (!updated) {
+      const auto = await Auto.findById(id);
+      if (!auto) {
         return {
           success: false,
           message: "Auto not found",
+        };
+      }
+
+      const updated = await Auto.markTicketPrinted(id);
+      if (!updated) {
+        return {
+          success: false,
+          code: "INVALID_TRANSITION",
+          message: "Auto is already paid; its state cannot be changed",
         };
       }
 
@@ -105,12 +124,31 @@ class VehicleService {
 
   static async updateMotoState(id, state) {
     try {
-      const updated = await Moto.updateState(id, state);
+      // The only transition allowed here is "entry ticket printed" (-> 1).
+      // Paid (2) is set exclusively by the payment flow, together with its
+      // Ticket row, so this endpoint can never mark a vehicle as paid.
+      if (state !== 1) {
+        return {
+          success: false,
+          code: "INVALID_STATE",
+          message: "Only state 1 (entry ticket printed) can be set",
+        };
+      }
 
-      if (!updated) {
+      const moto = await Moto.findById(id);
+      if (!moto) {
         return {
           success: false,
           message: "Moto not found",
+        };
+      }
+
+      const updated = await Moto.markTicketPrinted(id);
+      if (!updated) {
+        return {
+          success: false,
+          code: "INVALID_TRANSITION",
+          message: "Moto is already paid; its state cannot be changed",
         };
       }
 
@@ -134,6 +172,8 @@ class VehicleService {
         return { success: false, message: "Auto not found" };
       }
 
+      const playa = await Playa.getById(auto.id_playa);
+
       // Idempotencia: si el auto ya tiene salida, ya se cobró. Devolver el
       // ticket existente en vez de crear uno duplicado (doble clic / reintento).
       if (auto.hora_salida) {
@@ -144,51 +184,76 @@ class VehicleService {
           data: {
             documentId: existing?.id_ticket || null,
             documentType: "ticket",
+            ticket_id: existing?.id_ticket || null,
             total_pagar: existing ? parseFloat(existing.total_pagar) : null,
+            // Not stored: re-derived from the stored timestamps and the
+            // playa's current tolerancia.
+            horas_cobradas: playa
+              ? this.computeHours(
+                  auto.hora_entrada,
+                  auto.hora_salida,
+                  playa.tolerancia
+                )
+              : null,
+            hora_salida: auto.hora_salida,
+            alreadyProcessed: true,
           },
           message: "Payment already processed",
         };
       }
 
-      const playa = await Playa.getById(auto.id_playa);
       if (!playa) {
         return { success: false, message: "Playa not found" };
       }
 
-      const fechaSalida = moment(data.horaSalida || undefined)
-        .tz(config.timezone)
-        .format("YYYY-MM-DD HH:mm:ss");
+      // Exit time is the server clock (Lima), truncated to the second so the
+      // fare is computed from exactly the value that gets stored. Any
+      // horaSalida / Monto / state sent by the client is ignored.
+      const salida = moment().tz(config.timezone).startOf("second");
+      const fechaSalida = salida.format("YYYY-MM-DD HH:mm:ss");
 
       // Monto calculado en el servidor con la tarifa configurada.
+      const horas = this.computeHours(
+        auto.hora_entrada,
+        salida.toDate(),
+        playa.tolerancia
+      );
       const monto = this.computeFare(
         auto.hora_entrada,
-        data.horaSalida || new Date(),
+        salida.toDate(),
         playa.tarifaAuto,
         playa.tolerancia
       );
-      const nextState = Number.isInteger(parseInt(data.state))
-        ? parseInt(data.state)
-        : 2;
+      const nextState = 2; // paid
 
       // Ticket + salida en una sola transacción: o ambos o ninguno.
+      // The guarded UPDATE runs first and takes the row lock, so of two
+      // simultaneous payments only one closes the stay and issues a ticket.
       const documentId = await db.transaction(async (run) => {
+        const update = await run(
+          "UPDATE Auto SET hora_salida = ?, state = ? WHERE id_auto = ? AND hora_salida IS NULL",
+          [fechaSalida, nextState, auto.id_auto]
+        );
+        if (update.affectedRows === 0) return null;
         const insert = await run(
           "INSERT INTO Ticket (id_auto, id_moto, id_cliente, total_pagar, fecha_emision) VALUES (?, ?, ?, ?, ?)",
           [auto.id_auto, null, null, monto, fechaSalida]
         );
-        await run(
-          "UPDATE Auto SET hora_salida = ?, state = ? WHERE id_auto = ?",
-          [fechaSalida, nextState, auto.id_auto]
-        );
         return insert.insertId;
       });
+
+      // Lost the race: another request paid first. Re-read and return its ticket.
+      if (documentId === null) return this.processAutoPayment(data);
 
       return {
         success: true,
         data: {
           documentId,
           documentType: "ticket",
+          ticket_id: documentId,
           total_pagar: monto,
+          horas_cobradas: horas,
+          hora_salida: salida.toDate(),
           requiresInvoicing: playa.facturacion || false,
         },
         message: "Payment processed successfully",
@@ -206,6 +271,8 @@ class VehicleService {
         return { success: false, message: "Moto not found" };
       }
 
+      const playa = await Playa.getById(moto.id_playa);
+
       if (moto.hora_salida) {
         const existing = await Ticket.findByMoto(moto.id_moto);
         return {
@@ -214,50 +281,71 @@ class VehicleService {
           data: {
             documentId: existing?.id_ticket || null,
             documentType: "ticket",
+            ticket_id: existing?.id_ticket || null,
             total_pagar: existing ? parseFloat(existing.total_pagar) : null,
+            // Not stored: re-derived from the stored timestamps and the
+            // playa's current tolerancia.
+            horas_cobradas: playa
+              ? this.computeHours(
+                  moto.hora_entrada,
+                  moto.hora_salida,
+                  playa.tolerancia
+                )
+              : null,
+            hora_salida: moto.hora_salida,
+            alreadyProcessed: true,
             id_moto: moto.id_moto,
           },
           message: "Payment already processed",
         };
       }
 
-      const playa = await Playa.getById(moto.id_playa);
       if (!playa) {
         return { success: false, message: "Playa not found" };
       }
 
-      const fechaSalida = moment(data.horaSalida || undefined)
-        .tz(config.timezone)
-        .format("YYYY-MM-DD HH:mm:ss");
+      // Server clock only; client horaSalida / Monto / state are ignored.
+      const salida = moment().tz(config.timezone).startOf("second");
+      const fechaSalida = salida.format("YYYY-MM-DD HH:mm:ss");
 
+      const horas = this.computeHours(
+        moto.hora_entrada,
+        salida.toDate(),
+        playa.tolerancia
+      );
       const monto = this.computeFare(
         moto.hora_entrada,
-        data.horaSalida || new Date(),
+        salida.toDate(),
         playa.tarifaMoto,
         playa.tolerancia
       );
-      const nextState = Number.isInteger(parseInt(data.state))
-        ? parseInt(data.state)
-        : 2;
+      const nextState = 2; // paid
 
       const documentId = await db.transaction(async (run) => {
+        const update = await run(
+          "UPDATE Moto SET hora_salida = ?, state = ? WHERE id_moto = ? AND hora_salida IS NULL",
+          [fechaSalida, nextState, moto.id_moto]
+        );
+        if (update.affectedRows === 0) return null;
         const insert = await run(
           "INSERT INTO Ticket (id_auto, id_moto, id_cliente, total_pagar, fecha_emision) VALUES (?, ?, ?, ?, ?)",
           [null, moto.id_moto, null, monto, fechaSalida]
         );
-        await run(
-          "UPDATE Moto SET hora_salida = ?, state = ? WHERE id_moto = ?",
-          [fechaSalida, nextState, moto.id_moto]
-        );
         return insert.insertId;
       });
+
+      // Lost the race: another request paid first. Re-read and return its ticket.
+      if (documentId === null) return this.processMotoPayment(data);
 
       return {
         success: true,
         data: {
           documentId,
           documentType: "ticket",
+          ticket_id: documentId,
           total_pagar: monto,
+          horas_cobradas: horas,
+          hora_salida: salida.toDate(),
           requiresInvoicing: playa.facturacion || false,
           id_moto: moto.id_moto,
         },
@@ -269,9 +357,39 @@ class VehicleService {
     }
   }
 
+  // A manual entry is refused unless the playa is open, like the camera path
+  // (CameraService.processVehicleDetection). Returns null when it may proceed.
+  static async checkPlayaOpenForEntry(idPlaya) {
+    const playa = await Playa.findById(idPlaya);
+    if (!playa) {
+      return {
+        success: false,
+        code: "PLAYA_NOT_FOUND",
+        message: "Playa no encontrada",
+      };
+    }
+    if (playa.estado !== "abierto") {
+      return {
+        success: false,
+        code: "PLAYA_CLOSED",
+        message: "La playa está cerrada. Ábrela para registrar vehículos.",
+      };
+    }
+    return null;
+  }
+
   static async createManualAuto(data) {
     try {
-      const newAuto = await Auto.create(data);
+      const refusal = await this.checkPlayaOpenForEntry(data.id_playa);
+      if (refusal) return refusal;
+
+      // Entry time is stamped with the server clock, the same way the camera
+      // path does it; a client-supplied horaEntrada is ignored.
+      const newAuto = await Auto.create({
+        ...data,
+        horaEntrada: moment().tz(config.timezone).toDate(),
+        state: parseInt(data.state),
+      });
 
       return {
         success: true,
@@ -289,7 +407,16 @@ class VehicleService {
 
   static async createManualMoto(data) {
     try {
-      const newMoto = await Moto.create(data);
+      const refusal = await this.checkPlayaOpenForEntry(data.id_playa);
+      if (refusal) return refusal;
+
+      // Entry time is stamped with the server clock, the same way the camera
+      // path does it; a client-supplied horaEntrada is ignored.
+      const newMoto = await Moto.create({
+        ...data,
+        horaEntrada: moment().tz(config.timezone).toDate(),
+        state: parseInt(data.state),
+      });
 
       return {
         success: true,

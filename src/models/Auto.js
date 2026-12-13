@@ -9,6 +9,7 @@ class Auto {
         SELECT 
           Auto.*,
           COALESCE(Boleta.total_pagar, Ticket.total_pagar, Factura.total_pagar) AS total_pagar,
+          Ticket.id_ticket AS ticket_id,
           CASE 
             WHEN Boleta.id_boleta IS NOT NULL THEN 'Boleta'
             WHEN Ticket.id_ticket IS NOT NULL THEN 'Ticket'
@@ -37,6 +38,19 @@ class Auto {
     try {
       const query = "UPDATE Auto SET state = ? WHERE id_auto = ?";
       const result = await db.query(query, [state, id]);
+      return result.affectedRows > 0;
+    } catch (error) {
+      throw new Error(`Error updating auto state: ${error.message}`);
+    }
+  }
+
+  // Entry ticket printed: 0 (or unset) -> 1. Idempotent for a row already at
+  // 1 (reprint). Never touches a paid row. Returns true when the row matched.
+  static async markTicketPrinted(id) {
+    try {
+      const query =
+        "UPDATE Auto SET state = 1 WHERE id_auto = ? AND COALESCE(state, 0) IN (0, 1)";
+      const result = await db.query(query, [id]);
       return result.affectedRows > 0;
     } catch (error) {
       throw new Error(`Error updating auto state: ${error.message}`);
