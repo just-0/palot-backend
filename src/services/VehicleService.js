@@ -270,6 +270,14 @@ class VehicleService {
       const extra = kind.echoId ? { [kind.idColumn]: vehicleId } : {};
       const playa = await Playa.getById(vehicle.id_playa);
 
+      if (vehicle.descartado_en) {
+        return {
+          success: false,
+          code: "VEHICLE_DISCARDED",
+          message: "Vehículo descartado: no se puede cobrar",
+        };
+      }
+
       if (vehicle.hora_salida) {
         return this.alreadyClosedResult(kind, vehicle, playa, extra);
       }
@@ -479,6 +487,45 @@ class VehicleService {
       },
       message: "Payment already processed",
     };
+  }
+
+  static discardAuto(data) {
+    return this.discard(VEHICLE_KINDS.auto, data);
+  }
+
+  static discardMoto(data) {
+    return this.discard(VEHICLE_KINDS.moto, data);
+  }
+
+  /**
+   * Removes a wrong entry (a car the camera read driving out, a misread) from
+   * the vehicles inside. The row stays, with who and when, so it cannot be
+   * used to hide a charge. No Ticket and no amount.
+   */
+  static async discard(kind, { id, user }) {
+    try {
+      const when = moment().tz(config.timezone).format("YYYY-MM-DD HH:mm:ss");
+      const by = String(user?.nombre || user?.id || "desconocido");
+
+      const discarded = await kind.model.discard(id, by, when);
+      const vehicle = await kind.model.findById(id);
+      if (!vehicle) {
+        return { success: false, message: `${kind.label} not found` };
+      }
+      if (!discarded) {
+        return {
+          success: false,
+          code: "STAY_CLOSED",
+          message: vehicle.descartado_en
+            ? "El vehículo ya estaba descartado"
+            : "El vehículo ya salió: no se puede descartar",
+        };
+      }
+      return { success: true, data: vehicle };
+    } catch (error) {
+      console.error(`Error discarding ${kind.label}:`, error);
+      return { success: false, message: "Error al descartar el vehículo" };
+    }
   }
 
   static updateAutoPlate(data) {

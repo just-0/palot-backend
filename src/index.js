@@ -200,6 +200,9 @@ app.put("/updateStateMoto/:id_moto", authenticateUser, checkMotoPlayaAccess, Veh
 // Plate correction of a vehicle still inside (the camera misreads).
 app.patch("/autos/:id_auto/placa", authenticateUser, checkAutoPlayaAccess, VehicleController.updateAutoPlate);
 app.patch("/motos/:id_moto/placa", authenticateUser, checkMotoPlayaAccess, VehicleController.updateMotoPlate);
+// Wrong entry of a vehicle still inside: closed with no charge, kept on record.
+app.post("/autos/:id_auto/descartar", authenticateUser, checkAutoPlayaAccess, VehicleController.discardAuto);
+app.post("/motos/:id_moto/descartar", authenticateUser, checkMotoPlayaAccess, VehicleController.discardMoto);
 app.put("/carroPagoTicketVenta", authenticateUser, checkAutoPlayaAccess, VehicleController.processAutoPayment);
 app.put("/motoPagoTicketVenta", authenticateUser, checkMotoPlayaAccess, VehicleController.processMotoPayment);
 app.put("/createManualCar", authenticateUser, validateManualVehicle, checkPlayaAccess, VehicleController.createManualAuto);

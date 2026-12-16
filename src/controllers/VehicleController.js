@@ -7,7 +7,13 @@ const failureStatus = (result) => {
     return config.httpCodes.BAD_REQUEST;
   }
   if (
-    ['INVALID_TRANSITION', 'PLAYA_CLOSED', 'STAY_CLOSED', 'PLATE_INSIDE'].includes(result.code)
+    [
+      'INVALID_TRANSITION',
+      'PLAYA_CLOSED',
+      'STAY_CLOSED',
+      'PLATE_INSIDE',
+      'VEHICLE_DISCARDED'
+    ].includes(result.code)
   ) {
     return config.httpCodes.CONFLICT;
   }
@@ -134,6 +140,7 @@ class VehicleController {
       } else {
         res.status(failureStatus(result)).json({
           success: false,
+          code: result.code,
           message: result.message
         });
       }
@@ -158,6 +165,7 @@ class VehicleController {
       } else {
         res.status(failureStatus(result)).json({
           success: false,
+          code: result.code,
           message: result.message
         });
       }
@@ -221,6 +229,55 @@ class VehicleController {
       (data) => VehicleService.updateMotoPlate(data),
       'moto',
       req.vehicleId ?? req.params.id_moto
+    );
+  }
+
+  // Shared by the auto and moto discard, like respondPlateUpdate.
+  static async respondDiscard(req, res, discard, type) {
+    try {
+      const result = await discard({ id: req.vehicleId, user: req.user });
+
+      if (!result.success) {
+        return res.status(failureStatus(result)).json({
+          success: false,
+          code: result.code,
+          message: result.message
+        });
+      }
+
+      if (global.io) {
+        global.io.to(`playa-${result.data.id_playa}`).emit('vehicle-discarded', {
+          type,
+          vehicle: result.data,
+          timestamp: new Date().toISOString()
+        });
+      }
+
+      res.status(config.httpCodes.OK).json(result.data);
+    } catch (error) {
+      console.error('Discard vehicle controller error:', error);
+      res.status(config.httpCodes.INTERNAL_ERROR).json({
+        success: false,
+        message: 'Internal server error'
+      });
+    }
+  }
+
+  static discardAuto(req, res) {
+    return VehicleController.respondDiscard(
+      req,
+      res,
+      (data) => VehicleService.discardAuto(data),
+      'auto'
+    );
+  }
+
+  static discardMoto(req, res) {
+    return VehicleController.respondDiscard(
+      req,
+      res,
+      (data) => VehicleService.discardMoto(data),
+      'moto'
     );
   }
 

@@ -175,8 +175,8 @@ class CameraController {
 
       if (result.success) {
         // Emitir notificación WebSocket para actualización en tiempo real
-        // (not for an agent read that belongs to a vehicle that already left).
-        if (result.data && global.io && !(fromAgent && result.data.hora_salida)) {
+        // (not for a read that belongs to a stay already closed).
+        if (result.data && global.io && !result.data.hora_salida) {
           global.io
             .to(`playa-${result.data.id_playa}`)
             .emit("vehicle-detected", {

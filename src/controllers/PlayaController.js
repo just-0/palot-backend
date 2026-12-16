@@ -31,9 +31,11 @@ class PlayaController {
             cam_token: true, // el admin lo necesita para configurar la cámara
             // cam_password nunca se devuelve al cliente.
             Auto: {
+              where: { descartado_en: null },
               select: { id_auto: true, state: true },
             },
             Moto: {
+              where: { descartado_en: null },
               select: { id_moto: true, state: true },
             },
           },
@@ -62,9 +64,11 @@ class PlayaController {
                 cam_user: true,
                 // cam_password nunca se devuelve al cliente.
                 Auto: {
+                  where: { descartado_en: null },
                   select: { id_auto: true, state: true },
                 },
                 Moto: {
+                  where: { descartado_en: null },
                   select: { id_moto: true, state: true },
                 },
               },
@@ -359,17 +363,14 @@ class PlayaController {
 
       // Determinar si es primera apertura o reapertura
       const isReapertura = playa.horaAbierto && playa.horaCerrado;
-      const now = new Date();
 
+      // horaAbierto is always stamped: an old one left on the row would make
+      // the midnight close take the playa for one open since an earlier day.
       let updateData = {
         estado: "abierto",
         usuarioAbrio: usuarioAbrio,
+        horaAbierto: new Date(),
       };
-
-      // Si es primera apertura del día o reapertura, actualizar horaAbierto
-      if (!playa.horaAbierto || isReapertura) {
-        updateData.horaAbierto = now;
-      }
 
       // Si es reapertura, limpiar datos de cierre
       if (isReapertura) {
@@ -436,6 +437,13 @@ class PlayaController {
           usuarioCerro: usuarioCerro,
         },
       });
+
+      // Other cashier screens of this playa go back to the main screen.
+      if (global.io) {
+        global.io
+          .to(`playa-${playaCerrada.id_playa}`)
+          .emit("playa-closed", { id_playa: playaCerrada.id_playa });
+      }
 
       res.status(config.httpCodes.OK).json({
         success: true,

@@ -77,6 +77,23 @@ class Moto {
     }
   }
 
+  // Closes the stay of a wrong entry with no charge. The guard on hora_salida
+  // is the same one the payment uses, so only one of the two can win.
+  // Returns false when the stay was already closed.
+  static async discard(id, user, when) {
+    try {
+      const query = `
+        UPDATE Moto
+        SET hora_salida = ?, state = 2, descartado_por = ?, descartado_en = ?
+        WHERE id_moto = ? AND hora_salida IS NULL
+      `;
+      const result = await db.query(query, [when, user, when, id]);
+      return result.affectedRows > 0;
+    } catch (error) {
+      throw new Error(`Error discarding moto: ${error.message}`);
+    }
+  }
+
   static async findById(id) {
     try {
       const query = "SELECT * FROM Moto WHERE id_moto = ?";

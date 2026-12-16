@@ -78,6 +78,23 @@ class Auto {
     }
   }
 
+  // Closes the stay of a wrong entry with no charge. The guard on hora_salida
+  // is the same one the payment uses, so only one of the two can win.
+  // Returns false when the stay was already closed.
+  static async discard(id, user, when) {
+    try {
+      const query = `
+        UPDATE Auto
+        SET hora_salida = ?, state = 2, descartado_por = ?, descartado_en = ?
+        WHERE id_auto = ? AND hora_salida IS NULL
+      `;
+      const result = await db.query(query, [when, user, when, id]);
+      return result.affectedRows > 0;
+    } catch (error) {
+      throw new Error(`Error discarding auto: ${error.message}`);
+    }
+  }
+
   static async findById(id) {
     try {
       const query = "SELECT * FROM Auto WHERE id_auto = ?";
@@ -208,6 +225,9 @@ class Auto {
    *     driving out;
    *   - same capture time and same plate as first read: this very read, whose
    *     plate a cashier has corrected since.
+   *
+   * A discarded row was a wrong entry, not a car that drove out: it only takes
+   * reads captured before it was discarded. A later one is a real entry.
    */
   static async findStayForRead(run, { idPlaya, placa, horaEntrada }) {
     const captured = this.formatEntryTime(horaEntrada);
@@ -219,12 +239,30 @@ class Auto {
       `SELECT * FROM Auto
        WHERE id_playa = ?
          AND (
-           (${plateKeySql("placa")} = ? AND (hora_salida IS NULL OR hora_salida >= ?))
+           (${plateKeySql("placa")} = ? AND (
+             hora_salida IS NULL
+             OR hora_salida >= IF(descartado_en IS NULL, ?, ?)
+           ))
            OR (${plateKeySql("placa_original")} = ? AND hora_entrada = ?)
          )
        ORDER BY (hora_salida IS NULL) DESC, id_auto DESC
        LIMIT 1`,
-      [idPlaya, key, leftSince, key, captured]
+      [idPlaya, key, leftSince, captured, key, captured]
+    );
+    return rows[0] || null;
+  }
+
+  // The discarded row a read of the camera itself (no agent) belongs to: the
+  // camera may deliver the same event again after the cashier discarded it.
+  static async findDiscardedForRead({ idPlaya, placa, horaEntrada }) {
+    const key = plateKey(placa);
+    const rows = await db.query(
+      `SELECT * FROM Auto
+       WHERE id_playa = ? AND descartado_en >= ?
+         AND (${plateKeySql("placa")} = ? OR ${plateKeySql("placa_original")} = ?)
+       ORDER BY id_auto DESC
+       LIMIT 1`,
+      [idPlaya, this.formatEntryTime(horaEntrada), key, key]
     );
     return rows[0] || null;
   }

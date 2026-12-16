@@ -151,6 +151,20 @@ class CameraService {
         ? this.parseCameraDateTimeToDate(dateTime)
         : moment().tz(config.timezone).toDate();
 
+      const discarded = await Auto.findDiscardedForRead({
+        idPlaya: playa.id_playa,
+        placa,
+        horaEntrada,
+      });
+      if (discarded) {
+        return {
+          success: true,
+          data: discarded,
+          duplicate: true,
+          message: "Vehículo descartado (evento repetido ignorado)",
+        };
+      }
+
       // Registrar SIN esperar la imagen: la cámara debe recibir respuesta rápida.
       const newAuto = await Auto.create({
         id_playa: playa.id_playa,

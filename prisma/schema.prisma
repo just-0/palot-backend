@@ -54,6 +54,9 @@ model Auto {
   placa_original    String? // Plate before the first edit; never overwritten
   placa_editada_por String? // User name of the last edit, from the JWT
   placa_editada_en  DateTime? // When the last edit happened (Lima wall-clock)
+  // Wrong entry removed by a cashier (POST .../descartar): closed with no charge
+  descartado_por    String? // User name, from the JWT
+  descartado_en     DateTime? // When (Lima wall-clock); null = not discarded
   Playa             Playa     @relation(fields: [id_playa], references: [id_playa])
   Abono             Abono?    @relation(fields: [id_abono], references: [id_abono])
   Boleta            Boleta[]
@@ -80,6 +83,9 @@ model Moto {
   placa_original    String? // Plate before the first edit; never overwritten
   placa_editada_por String? // User name of the last edit, from the JWT
   placa_editada_en  DateTime? // When the last edit happened (Lima wall-clock)
+  // Wrong entry removed by a cashier (POST .../descartar): closed with no charge
+  descartado_por    String? // User name, from the JWT
+  descartado_en     DateTime? // When (Lima wall-clock); null = not discarded
   Playa             Playa     @relation(fields: [id_playa], references: [id_playa])
   Abono             Abono?    @relation(fields: [id_abono], references: [id_abono])
   Boleta            Boleta[]
