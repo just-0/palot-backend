@@ -1,6 +1,7 @@
 const db = require('../config/database');
 const moment = require('moment-timezone');
 const config = require('../config/server');
+const { cleanPlate } = require('../utils/plate');
 
 class Moto {
   static async getByPlayaAndDate(idPlaya, startDate, endDate) {
@@ -24,10 +25,19 @@ class Moto {
           AND (
             Moto.hora_entrada BETWEEN ? AND ?
             OR Moto.hora_salida IS NULL
+            OR Moto.hora_salida BETWEEN ? AND ?
           )
         ORDER BY Moto.hora_entrada DESC
       `;
-      const results = await db.query(query, [idPlaya, startDate, endDate]);
+      // Today's list: entered today, still inside, or left today (whatever
+      // day it entered, so a stay closed today does not vanish on reload).
+      const results = await db.query(query, [
+        idPlaya,
+        startDate,
+        endDate,
+        startDate,
+        endDate,
+      ]);
       return results;
     } catch (error) {
       throw new Error(`Error getting motos: ${error.message}`);
@@ -84,7 +94,12 @@ class Moto {
         .format(process.env.DATE_FORMAT || "YYYY-MM-DD HH:mm:ss");
 
       const query = "INSERT INTO Moto (id_playa, placa, hora_entrada, state) VALUES (?, ?, ?, ?)";
-      const result = await db.query(query, [data.id_playa, data.placa, fechaEntrada, data.state]);
+      const result = await db.query(query, [
+        data.id_playa,
+        cleanPlate(data.placa),
+        fechaEntrada,
+        data.state,
+      ]);
       
       // Obtener el registro creado
       const selectQuery = "SELECT * FROM Moto WHERE id_moto = ?";

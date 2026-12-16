@@ -34,6 +34,7 @@ model Playa {
   image        String? // Ruta pública de la foto de la playa (/uploads/playas/...)
   Auto         Auto[]
   Moto         Moto[]
+  Abono        Abono[]
   Admin        Admin     @relation("AdminPlaya", fields: [nombre_admin], references: [nombre])
   Trabaja      Trabaja[]
 
@@ -41,40 +42,79 @@ model Playa {
 }
 
 model Auto {
-  id_auto      Int       @id @default(autoincrement())
-  id_playa     Int
-  placa        String
-  hora_entrada DateTime
-  hora_salida  DateTime?
-  image        String?
-  state        Int?
-  Playa        Playa     @relation(fields: [id_playa], references: [id_playa])
-  Boleta       Boleta[]
-  Ticket       Ticket[]
-  Factura      Factura[]
-  Cliente      Cliente?
+  id_auto           Int       @id @default(autoincrement())
+  id_playa          Int
+  placa             String
+  hora_entrada      DateTime
+  hora_salida       DateTime?
+  image             String?
+  state             Int?
+  id_abono          Int? // Abono that covered the stay: closed with no charge and no Ticket
+  // Audit trail of a plate corrected by a cashier (PATCH .../placa):
+  placa_original    String? // Plate before the first edit; never overwritten
+  placa_editada_por String? // User name of the last edit, from the JWT
+  placa_editada_en  DateTime? // When the last edit happened (Lima wall-clock)
+  Playa             Playa     @relation(fields: [id_playa], references: [id_playa])
+  Abono             Abono?    @relation(fields: [id_abono], references: [id_abono])
+  Boleta            Boleta[]
+  Ticket            Ticket[]
+  Factura           Factura[]
+  Cliente           Cliente?
 
   @@index([id_playa], map: "Auto_id_playa_fkey")
+  @@index([id_abono], map: "Auto_id_abono_fkey")
   @@index([id_playa, hora_entrada], map: "Auto_id_playa_hora_entrada_idx")
   @@index([placa], map: "Auto_placa_idx")
 }
 
 model Moto {
-  id_moto      Int       @id @default(autoincrement())
-  id_playa     Int
-  placa        String
-  hora_entrada DateTime
-  hora_salida  DateTime?
-  image        String?
-  state        Int?
-  Playa        Playa     @relation(fields: [id_playa], references: [id_playa])
-  Boleta       Boleta[]
-  Ticket       Ticket[]
-  Factura      Factura[]
+  id_moto           Int       @id @default(autoincrement())
+  id_playa          Int
+  placa             String
+  hora_entrada      DateTime
+  hora_salida       DateTime?
+  image             String?
+  state             Int?
+  id_abono          Int? // Abono that covered the stay: closed with no charge and no Ticket
+  // Audit trail of a plate corrected by a cashier (PATCH .../placa):
+  placa_original    String? // Plate before the first edit; never overwritten
+  placa_editada_por String? // User name of the last edit, from the JWT
+  placa_editada_en  DateTime? // When the last edit happened (Lima wall-clock)
+  Playa             Playa     @relation(fields: [id_playa], references: [id_playa])
+  Abono             Abono?    @relation(fields: [id_abono], references: [id_abono])
+  Boleta            Boleta[]
+  Ticket            Ticket[]
+  Factura           Factura[]
 
   @@index([id_playa], map: "Moto_id_playa_fkey")
+  @@index([id_abono], map: "Moto_id_abono_fkey")
   @@index([id_playa, hora_entrada], map: "Moto_id_playa_hora_entrada_idx")
   @@index([placa], map: "Moto_placa_idx")
+}
+
+// Subscriber pass for one plate in one playa. While it is valid the vehicle's
+// stay is closed with only its entry and exit times: no charge, no Ticket.
+// Rows are written by raw SQL (src/models/Abono.js), like Auto and Moto, so
+// every DATETIME here is Lima wall-clock time.
+model Abono {
+  id_abono      Int       @id @default(autoincrement())
+  id_playa      Int
+  placa         String // Clean plate as typed, dash kept; matched by its key (src/utils/plate.js)
+  tipo          String // "mensual" | "dia" | "tarde" | "noche"
+  vehiculo      String // "auto" | "moto"
+  nombre        String // Holder name
+  telefono      String? // Holder phone
+  monto         Decimal   @db.Decimal(10, 2)
+  vigente_desde DateTime
+  vigente_hasta DateTime
+  creado_por    String // User name taken from the JWT
+  creado_en     DateTime
+  anulado_en    DateTime? // Soft cancel
+  Playa         Playa     @relation(fields: [id_playa], references: [id_playa])
+  Auto          Auto[]
+  Moto          Moto[]
+
+  @@index([id_playa, placa], map: "Abono_id_playa_placa_idx")
 }
 
 model Cliente {

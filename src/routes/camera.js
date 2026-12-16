@@ -27,4 +27,11 @@ router.get(
 router.post("/vehicle-detection", authenticateCamera, CameraController.receiveVehicleDetection);
 router.put("/vehicle-detection", authenticateCamera, CameraController.receiveVehicleDetection);
 
+/**
+ * @route POST /api/camera/vehicle-detection/:id_auto/photo
+ * @desc Store the plate photo of a vehicle; the body is the JPEG (max 1 MB)
+ * @access camera-agent/ — authenticated by per-playa cam_token
+ */
+router.post("/vehicle-detection/:id_auto/photo", authenticateCamera, CameraController.receiveVehiclePhoto);
+
 module.exports = router;

@@ -34,7 +34,16 @@ const serverConfig = {
 
   cors: {
     origin: process.env.CORS_ORIGIN || "http://localhost:4200",
-    methods: process.env.CORS_METHODS || "GET,POST,PUT,DELETE,OPTIONS",
+    // PATCH (plate edit) is always allowed, also when CORS_METHODS was set
+    // before that endpoint existed.
+    methods: [
+      ...new Set([
+        ...(process.env.CORS_METHODS || "GET,POST,PUT,DELETE,OPTIONS")
+          .split(",")
+          .map((method) => method.trim()),
+        "PATCH",
+      ]),
+    ].join(","),
     allowedHeaders:
       process.env.CORS_HEADERS || "Content-Type,Authorization",
   },
@@ -44,6 +53,13 @@ const serverConfig = {
     user: process.env.CAM_USER,
     password: process.env.CAM_PASSWORD,
     timeout: parseInt(process.env.CAM_TIMEOUT) || 5000,
+    // The camera also reads a car driving out, after the cashier has closed
+    // its stay. An agent read within these minutes after the exit is not a new
+    // entry. 0 turns the rule off.
+    exitIgnoreMinutes: Math.max(
+      0,
+      Number(process.env.CAMERA_EXIT_IGNORE_MINUTES ?? 15) || 0
+    ),
   },
 
   httpCodes: {

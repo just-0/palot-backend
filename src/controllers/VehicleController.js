@@ -3,8 +3,12 @@ const config = require('../config/server');
 
 // Maps a failed service result to an HTTP status.
 const failureStatus = (result) => {
-  if (result.code === 'INVALID_STATE') return config.httpCodes.BAD_REQUEST;
-  if (result.code === 'INVALID_TRANSITION' || result.code === 'PLAYA_CLOSED') {
+  if (result.code === 'INVALID_STATE' || result.code === 'INVALID_PLATE') {
+    return config.httpCodes.BAD_REQUEST;
+  }
+  if (
+    ['INVALID_TRANSITION', 'PLAYA_CLOSED', 'STAY_CLOSED', 'PLATE_INSIDE'].includes(result.code)
+  ) {
     return config.httpCodes.CONFLICT;
   }
   if (result.code === 'PLAYA_NOT_FOUND') return config.httpCodes.NOT_FOUND;
@@ -164,6 +168,60 @@ class VehicleController {
         message: 'Internal server error'
       });
     }
+  }
+
+  // Shared by the auto and moto plate edit: `update` is the service method,
+  // `type` tells the other cashier screens which list the row belongs to.
+  static async respondPlateUpdate(req, res, update, type, id) {
+    try {
+      const result = await update({ id, placa: req.body?.placa, user: req.user });
+
+      if (!result.success) {
+        return res.status(failureStatus(result)).json({
+          success: false,
+          code: result.code,
+          message: result.message
+        });
+      }
+
+      // Keep the other screens of this playa in sync (same room and shape as
+      // the camera events).
+      if (result.changed && global.io) {
+        global.io.to(`playa-${result.data.id_playa}`).emit('vehicle-plate-updated', {
+          type,
+          vehicle: result.data,
+          timestamp: new Date().toISOString()
+        });
+      }
+
+      res.status(config.httpCodes.OK).json(result.data);
+    } catch (error) {
+      console.error('Update plate controller error:', error);
+      res.status(config.httpCodes.INTERNAL_ERROR).json({
+        success: false,
+        message: 'Internal server error'
+      });
+    }
+  }
+
+  static updateAutoPlate(req, res) {
+    return VehicleController.respondPlateUpdate(
+      req,
+      res,
+      (data) => VehicleService.updateAutoPlate(data),
+      'auto',
+      req.vehicleId ?? req.params.id_auto
+    );
+  }
+
+  static updateMotoPlate(req, res) {
+    return VehicleController.respondPlateUpdate(
+      req,
+      res,
+      (data) => VehicleService.updateMotoPlate(data),
+      'moto',
+      req.vehicleId ?? req.params.id_moto
+    );
   }
 
   static async createManualAuto(req, res) {

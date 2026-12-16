@@ -289,6 +289,8 @@ class PlayaController {
 
         await tx.auto.deleteMany({ where: { id_playa: playaId } });
         await tx.moto.deleteMany({ where: { id_playa: playaId } });
+        // After the vehicles: Auto/Moto.id_abono points at these rows.
+        await tx.abono.deleteMany({ where: { id_playa: playaId } });
         await tx.trabaja.deleteMany({ where: { id_playa: playaId } });
         await tx.playa.delete({ where: { id_playa: playaId } });
       });

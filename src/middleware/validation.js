@@ -1,4 +1,5 @@
 const config = require('../config/server');
+const { isValidPlate, INVALID_PLATE_MESSAGE } = require('../utils/plate');
 
 const validateLogin = (req, res, next) => {
   const { username, password } = req.body;
@@ -76,6 +77,16 @@ const validateManualVehicle = (req, res, next) => {
     return res.status(config.httpCodes.BAD_REQUEST).json({
       success: false,
       message: 'Placa must be a string'
+    });
+  }
+
+  // Any way of writing the plate is accepted ("v1s-209", "V1S 209"); it is
+  // stored clean, dash kept as typed. Only the length of its key is checked.
+  if (!isValidPlate(placa)) {
+    return res.status(config.httpCodes.BAD_REQUEST).json({
+      success: false,
+      code: 'INVALID_PLATE',
+      message: INVALID_PLATE_MESSAGE
     });
   }
 

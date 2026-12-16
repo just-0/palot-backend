@@ -1,5 +1,6 @@
 const express = require('express');
 const PlayaController = require('../controllers/PlayaController');
+const AbonoController = require('../controllers/AbonoController');
 const { authenticateUser, requireAdmin, checkPlayaAccess } = require('../middleware/auth');
 const { imageBody } = require('../middleware/imageUpload');
 
@@ -74,5 +75,19 @@ router.post('/:id/abrir', authenticateUser, checkPlayaAccess, PlayaController.ab
  * @access Private - Admin or assigned employee
  */
 router.post('/:id/cerrar', authenticateUser, checkPlayaAccess, PlayaController.cerrarPlaya);
+
+/**
+ * @route GET /api/playas/:id/abonos
+ * @desc Non-cancelled abonos (subscriber passes) of the playa, newest first
+ * @access Private - Admin or assigned employee
+ */
+router.get('/:id/abonos', authenticateUser, checkPlayaAccess, AbonoController.list);
+
+/**
+ * @route POST /api/playas/:id/abonos
+ * @desc Create an abono for a plate
+ * @access Private - Admin or assigned employee
+ */
+router.post('/:id/abonos', authenticateUser, checkPlayaAccess, AbonoController.create);
 
 module.exports = router;

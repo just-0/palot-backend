@@ -1,9 +1,12 @@
 const axios = require("axios");
+const db = require("../config/database");
 const Auto = require("../models/Auto");
 const Playa = require("../models/Playa");
 const utils = require("../utils/xmlParser");
 const config = require("../config/server");
 const moment = require("moment-timezone");
+const { cleanPlate, plateKey } = require("../utils/plate");
+const PlateImageService = require("./PlateImageService");
 
 class CameraService {
   static async getPlayaById(idPlaya) {
@@ -76,13 +79,20 @@ class CameraService {
     try {
       if (!plates || plates.length === 0) return [];
 
-      const plateNumbers = plates.map((plate) => plate.plateNumber);
+      // Clean plates from here on (that is how they are stored: the dash the
+      // camera read is kept); duplicates are told apart by plate key.
+      const cleaned = plates.map((plate) => ({
+        ...plate,
+        plateNumber: cleanPlate(plate.plateNumber),
+      }));
+
+      const plateNumbers = cleaned.map((plate) => plate.plateNumber);
       const existingPlates = await Auto.findExistingPlates(plateNumbers);
 
-      const newPlates = plates.filter(
+      const newPlates = cleaned.filter(
         (plate) =>
           !existingPlates.has(
-            `${plate.plateNumber}-${Auto.convertCaptureTimeToDate(
+            `${plateKey(plate.plateNumber)}-${Auto.convertCaptureTimeToDate(
               plate.captureTime
             )}`
           )
@@ -108,6 +118,10 @@ class CameraService {
         return { success: false, message: "Playa no autenticada" };
       }
 
+      if (detectionData.fromAgent) {
+        return await this.registerAgentRead(playa, licensePlate, dateTime);
+      }
+
       if (playa.estado !== "abierto") {
         return {
           success: false,
@@ -115,7 +129,10 @@ class CameraService {
         };
       }
 
-      const placa = licensePlate.toUpperCase();
+      const placa = cleanPlate(licensePlate);
+      if (!plateKey(placa)) {
+        return { success: false, message: "Placa no válida" };
+      }
 
       // Dedup: la Hikvision re-dispara varios eventos por el mismo vehículo
       // (y al avanzar). Si ya hay un auto de esta placa dentro (sin salida),
@@ -153,11 +170,107 @@ class CameraService {
         message: "Vehículo registrado exitosamente",
       };
     } catch (error) {
-      return {
-        success: false,
-        message: `Error interno: ${error.message}`,
-      };
+      console.error("Error registering vehicle detection:", error);
+      // Not a verdict on the read: the caller must be able to tell it apart
+      // from a rejection, so it can retry instead of losing the vehicle.
+      return { success: false, internalError: true, message: "Error interno" };
     }
+  }
+
+  /**
+   * Registers a read forwarded by the camera agent (camera-agent/). Unlike the
+   * camera, the agent queues and retries, so the same read may arrive late or
+   * more than once, even while a timed-out first attempt is still running. The
+   * lookup and the insert therefore run in one transaction that first locks
+   * the playa row. The agent uploads the photo itself: nothing is fetched here.
+   */
+  static async registerAgentRead(playa, licensePlate, dateTime) {
+    const placa = cleanPlate(licensePlate);
+    const horaEntrada = this.parseCameraDateTimeToDate(dateTime);
+
+    return db.transaction(async (run) => {
+      const [current] = await run(
+        "SELECT estado FROM Playa WHERE id_playa = ? FOR UPDATE",
+        [playa.id_playa]
+      );
+
+      // Before the "is it open?" check: a read accepted earlier stays accepted
+      // when it is resent after closing time.
+      const existing = await Auto.findStayForRead(run, {
+        idPlaya: playa.id_playa,
+        placa,
+        horaEntrada,
+      });
+      if (existing) {
+        return {
+          success: true,
+          data: existing,
+          duplicate: true,
+          leaving: Boolean(
+            existing.hora_salida && existing.hora_salida < horaEntrada
+          ),
+          message: "Vehículo ya registrado",
+        };
+      }
+
+      if (current?.estado !== "abierto") {
+        return {
+          success: false,
+          message: `Playa ${playa.nombre} está cerrada`,
+        };
+      }
+
+      const auto = await Auto.create(
+        {
+          id_playa: playa.id_playa,
+          placa,
+          horaEntrada,
+          image: null,
+          state: 0,
+        },
+        run
+      );
+      return {
+        success: true,
+        data: auto,
+        message: "Vehículo registrado exitosamente",
+      };
+    });
+  }
+
+  /**
+   * Stores the plate photo the agent uploaded for a vehicle of `playa`. The
+   * first photo wins: a repeated upload changes nothing. Returns null when the
+   * vehicle does not exist in that playa.
+   */
+  static async saveAgentPhoto(playa, autoId, buffer) {
+    const auto = await Auto.findById(autoId);
+    if (!auto || auto.id_playa !== playa.id_playa) return null;
+    if (auto.image) return { image: auto.image };
+
+    const apiBaseUrl = process.env.API_BASE_URL || "http://localhost:3000";
+    const publicPath = await PlateImageService.save(autoId, buffer);
+    const image = apiBaseUrl.replace(/\/+$/, "") + publicPath;
+
+    let stored = false;
+    try {
+      stored = await Auto.setImageIfMissing(autoId, image);
+    } finally {
+      if (!stored) await PlateImageService.remove(publicPath);
+    }
+    if (!stored) return { image: (await Auto.findById(autoId))?.image || null };
+
+    this.emitImageUpdated(autoId, playa.id_playa, image);
+    return { image };
+  }
+
+  static emitImageUpdated(idAuto, idPlaya, image) {
+    if (!global.io) return;
+    global.io.to(`playa-${idPlaya}`).emit("vehicle-image-updated", {
+      id_auto: idAuto,
+      image,
+      id_playa: idPlaya,
+    });
   }
 
   // Baja la imagen de la placa desde la cámara y, si la obtiene, actualiza el
@@ -173,13 +286,7 @@ class CameraService {
 
       await Auto.updateImage(auto.id_auto, imageUrl);
 
-      if (global.io) {
-        global.io.to(`playa-${playa.id_playa}`).emit("vehicle-image-updated", {
-          id_auto: auto.id_auto,
-          image: imageUrl,
-          id_playa: playa.id_playa,
-        });
-      }
+      this.emitImageUpdated(auto.id_auto, playa.id_playa, imageUrl);
     } catch (_) {
       // best-effort: sin imagen no pasa nada
     }
@@ -259,7 +366,7 @@ class CameraService {
         targetPlate = plateArray.find(
           (plate) =>
             plate.plateNumber &&
-            plate.plateNumber.toUpperCase() === licensePlate.toUpperCase()
+            plateKey(plate.plateNumber) === plateKey(licensePlate)
         );
       }
 

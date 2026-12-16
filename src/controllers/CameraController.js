@@ -1,6 +1,8 @@
 const CameraService = require("../services/CameraService");
 const config = require("../config/server");
 const xml2js = require("xml2js");
+const { cleanPlate, plateKey } = require("../utils/plate");
+const PlateImageService = require("../services/PlateImageService");
 
 class CameraController {
   static async getPlatesFromCamera(req, res) {
@@ -31,6 +33,8 @@ class CameraController {
       // La playa se resuelve por cam_token en el middleware authenticateCamera,
       // no por IP de origen (que es spoofeable).
       const playa = req.cameraPlaya;
+      // Sent by camera-agent/ only; the camera itself cannot add headers.
+      const fromAgent = Boolean(req.headers["x-palot-agent"]);
 
       let eventType, plateNumber, channelID, dateTime, eventState;
       let dataSource = "unknown";
@@ -129,7 +133,7 @@ class CameraController {
       }
 
       // Validar que tenga placa para eventos de detección
-      if (!plateNumber || plateNumber.trim() === "") {
+      if (!plateNumber || plateKey(plateNumber) === "") {
         const errorXML = `<?xml version="1.0" encoding="UTF-8"?>
 <ResponseStatus>
   <requestURL>${req.url}</requestURL>
@@ -159,17 +163,20 @@ class CameraController {
       // Procesar la detección de vehículo (playa ya autenticada por token)
       const result = await CameraService.processVehicleDetection({
         playa,
-        licensePlate: plateNumber.trim().toUpperCase(),
+        // Clean plate: what the camera read, dash included (utils/plate.js).
+        licensePlate: cleanPlate(plateNumber),
         eventType,
         channelID,
         dateTime,
         eventState,
         dataSource,
+        fromAgent,
       });
 
       if (result.success) {
         // Emitir notificación WebSocket para actualización en tiempo real
-        if (result.data && global.io) {
+        // (not for an agent read that belongs to a vehicle that already left).
+        if (result.data && global.io && !(fromAgent && result.data.hora_salida)) {
           global.io
             .to(`playa-${result.data.id_playa}`)
             .emit("vehicle-detected", {
@@ -177,6 +184,16 @@ class CameraController {
               vehicle: result.data,
               timestamp: new Date().toISOString(),
             });
+        }
+
+        // The agent learns from headers which vehicle its read became, so the
+        // XML body stays exactly what the camera expects.
+        if (fromAgent) {
+          const { duplicate, leaving, data } = result;
+          res.set("X-Palot-Auto-Id", String(data.id_auto));
+          res.set("X-Palot-Read", leaving ? "leaving" : duplicate ? "known" : "new");
+          // A photo of the car driving out is not its entry photo.
+          res.set("X-Palot-Photo", data.image || leaving ? "unneeded" : "needed");
         }
 
         // Respuesta exitosa en formato XML para la cámara
@@ -190,6 +207,9 @@ class CameraController {
 
         res.set("Content-Type", "application/xml");
         return res.status(config.httpCodes.OK).send(responseXML);
+      } else if (result.internalError) {
+        // 500, like any other internal error below: 400 means "rejected".
+        throw new Error(result.message);
       } else {
         // Respuesta de error en formato XML
         const errorXML = `<?xml version="1.0" encoding="UTF-8"?>
@@ -217,6 +237,47 @@ class CameraController {
 
       res.set("Content-Type", "application/xml");
       res.status(config.httpCodes.INTERNAL_ERROR).send(errorXML);
+    }
+  }
+
+  /**
+   * Plate photo uploaded by camera-agent/ for a vehicle of the token's playa.
+   * The body is the JPEG itself. A vehicle of another playa answers 404, the
+   * same as one that does not exist.
+   */
+  static async receiveVehiclePhoto(req, res) {
+    const fail = (status, message) =>
+      res.status(status).json({ success: false, message });
+
+    try {
+      const rawId = String(req.params.id_auto);
+      if (!/^\d{1,10}$/.test(rawId)) {
+        return fail(config.httpCodes.BAD_REQUEST, "Invalid vehicle id");
+      }
+
+      const photo = req.body;
+      if (!Buffer.isBuffer(photo) || photo.length === 0) {
+        return fail(config.httpCodes.BAD_REQUEST, "A JPEG body is required");
+      }
+      if (photo.length > PlateImageService.MAX_BYTES) {
+        return fail(413, "The photo is larger than 1 MB");
+      }
+      if (!PlateImageService.isJpeg(photo)) {
+        return fail(415, "The photo is not a JPEG");
+      }
+
+      const result = await CameraService.saveAgentPhoto(
+        req.cameraPlaya,
+        Number(rawId),
+        photo
+      );
+      if (!result) {
+        return fail(config.httpCodes.NOT_FOUND, "Vehicle not found");
+      }
+      res.status(config.httpCodes.OK).json({ success: true, image: result.image });
+    } catch (error) {
+      console.error("Plate photo upload error:", error);
+      fail(config.httpCodes.INTERNAL_ERROR, "Internal server error");
     }
   }
 }

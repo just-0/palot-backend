@@ -9,6 +9,7 @@ const {
   checkPlayaAccess,
   checkAutoPlayaAccess,
   checkMotoPlayaAccess,
+  checkAbonoPlayaAccess,
 } = require("../middleware/auth");
 
 const router = express.Router();
@@ -33,6 +34,7 @@ router.use("/users", userRoutes);
 const AuthController = require("../controllers/AuthController");
 const PlayaController = require("../controllers/PlayaController");
 const VehicleController = require("../controllers/VehicleController");
+const AbonoController = require("../controllers/AbonoController");
 const CameraController = require("../controllers/CameraController");
 const {
   validateLogin,
@@ -47,10 +49,14 @@ router.get("/getPlacas", authenticateUser, validatePlayaId, checkPlayaAccess, Ve
 router.get("/getPlacasMotos", authenticateUser, validatePlayaId, checkPlayaAccess, VehicleController.getMotos);
 router.put("/updateStateAuto/:id_auto", authenticateUser, checkAutoPlayaAccess, VehicleController.updateAutoState);
 router.put("/updateStateMoto/:id_moto", authenticateUser, checkMotoPlayaAccess, VehicleController.updateMotoState);
+router.patch("/autos/:id_auto/placa", authenticateUser, checkAutoPlayaAccess, VehicleController.updateAutoPlate);
+router.patch("/motos/:id_moto/placa", authenticateUser, checkMotoPlayaAccess, VehicleController.updateMotoPlate);
 router.put("/carroPagoTicketVenta", authenticateUser, checkAutoPlayaAccess, VehicleController.processAutoPayment);
 router.put("/motoPagoTicketVenta", authenticateUser, checkMotoPlayaAccess, VehicleController.processMotoPayment);
 router.put("/createManualCar", authenticateUser, validateManualVehicle, checkPlayaAccess, VehicleController.createManualAuto);
 router.put("/createManualBike", authenticateUser, validateManualVehicle, checkPlayaAccess, VehicleController.createManualMoto);
+// Cancel an abono; the playa is resolved from the abono row itself.
+router.delete("/abonos/:id_abono", authenticateUser, checkAbonoPlayaAccess, AbonoController.cancel);
 router.get("/getBoletas", authenticateUser, validatePlayaId, checkPlayaAccess, VehicleController.getBoletas);
 router.get("/api/ISAPI/Traffic/channels/1/vehicleDetect/plates", authenticateUser, validatePlayaId, checkPlayaAccess, CameraController.getPlatesFromCamera);
 

@@ -3,6 +3,7 @@ const prisma = require("../config/prisma");
 const AuthService = require("../services/AuthService");
 const Auto = require("../models/Auto");
 const Moto = require("../models/Moto");
+const Abono = require("../models/Abono");
 
 // Verifica el JWT firmado en el header Authorization: Bearer <token>.
 // Las claims van firmadas, así que se confía en ellas sin golpear la DB por
@@ -172,10 +173,52 @@ const checkVehiclePlayaAccess = (model, label) => async (req, res, next) => {
   }
 };
 
+// For routes that identify an abono by id (cancel). Same rule as vehicles:
+// the playa comes from the abono row, never from the request.
+const checkAbonoPlayaAccess = async (req, res, next) => {
+  try {
+    const raw = req.params.id_abono;
+    const abonoId = parseInt(raw);
+    if (!raw || isNaN(abonoId)) {
+      return res.status(config.httpCodes.BAD_REQUEST).json({
+        success: false,
+        message: "Abono ID is required",
+      });
+    }
+
+    const abono = await Abono.findById(abonoId);
+    if (!abono) {
+      return res.status(config.httpCodes.NOT_FOUND).json({
+        success: false,
+        message: "Abono no encontrado",
+      });
+    }
+
+    if (!(await userCanAccessPlaya(req.user, parseInt(abono.id_playa)))) {
+      return res.status(config.httpCodes.FORBIDDEN).json({
+        success: false,
+        message: "Access denied to this playa",
+      });
+    }
+
+    req.abono = abono;
+    req.playaId = abono.id_playa;
+
+    next();
+  } catch (error) {
+    console.error("Abono playa access check error:", error);
+    res.status(config.httpCodes.INTERNAL_ERROR).json({
+      success: false,
+      message: "Access verification error",
+    });
+  }
+};
+
 module.exports = {
   authenticateUser,
   requireAdmin,
   checkPlayaAccess,
+  checkAbonoPlayaAccess,
   checkAutoPlayaAccess: checkVehiclePlayaAccess(Auto, "Auto"),
   checkMotoPlayaAccess: checkVehiclePlayaAccess(Moto, "Moto"),
 };

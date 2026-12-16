@@ -20,6 +20,7 @@ const routes = require("./routes");
 const AuthController = require("./controllers/AuthController");
 const PlayaController = require("./controllers/PlayaController");
 const VehicleController = require("./controllers/VehicleController");
+const AbonoController = require("./controllers/AbonoController");
 const CameraController = require("./controllers/CameraController");
 const UserController = require("./controllers/UserController");
 const {
@@ -34,11 +35,13 @@ const {
   checkPlayaAccess,
   checkAutoPlayaAccess,
   checkMotoPlayaAccess,
+  checkAbonoPlayaAccess,
 } = require("./middleware/auth");
 const { authenticateCamera } = require("./middleware/cameraAuth");
 const { imageBody } = require("./middleware/imageUpload");
 const CameraService = require("./services/CameraService");
 const PlayaImageService = require("./services/PlayaImageService");
+const { PLATE_DIR } = require("./services/PlateImageService");
 
 // Create Express app and HTTP server
 const app = express();
@@ -133,8 +136,9 @@ app.use(express.raw({ type: "image/jpeg", limit: "10mb" }));
 app.use(express.raw({ type: "image/png", limit: "10mb" }));
 app.use(express.raw({ type: "application/octet-stream", limit: "10mb" }));
 
-// Uploaded playa photos: public, read-only. File names are random and never
-// reused, so browsers may cache them for good.
+// Uploaded playa and plate photos: read-only. File names are random and never
+// reused, so browsers may cache them for good. Plate photos show a person's
+// car: only the browser may keep them, not a shared cache or CDN.
 app.use(
   "/uploads",
   express.static(PlayaImageService.UPLOADS_ROOT, {
@@ -142,6 +146,11 @@ app.use(
     dotfiles: "ignore",
     maxAge: "30d",
     immutable: true,
+    setHeaders: (res, filePath) => {
+      if (filePath.startsWith(PLATE_DIR + path.sep)) {
+        res.set("Cache-Control", "private, max-age=2592000, immutable");
+      }
+    },
   })
 );
 
@@ -176,12 +185,21 @@ app.delete("/playas/:id/image", authenticateUser, requireAdmin, PlayaController.
 app.post("/playas/:id/abrir", authenticateUser, checkPlayaAccess, PlayaController.abrirPlaya);
 app.post("/playas/:id/cerrar", authenticateUser, checkPlayaAccess, PlayaController.cerrarPlaya);
 
+// Abonos (subscriber passes): admins and assigned employees alike, since the
+// cashier is the one who sells them.
+app.get("/playas/:id/abonos", authenticateUser, checkPlayaAccess, AbonoController.list);
+app.post("/playas/:id/abonos", authenticateUser, checkPlayaAccess, AbonoController.create);
+app.delete("/abonos/:id_abono", authenticateUser, checkAbonoPlayaAccess, AbonoController.cancel);
+
 // Vehicles (authenticated; playa-scoped reads verify access)
 app.get("/getPlacas", authenticateUser, validatePlayaId, checkPlayaAccess, VehicleController.getAutos);
 app.get("/getPlacasMotos", authenticateUser, validatePlayaId, checkPlayaAccess, VehicleController.getMotos);
 // Routes that take a vehicle id resolve the playa from the vehicle row itself.
 app.put("/updateStateAuto/:id_auto", authenticateUser, checkAutoPlayaAccess, VehicleController.updateAutoState);
 app.put("/updateStateMoto/:id_moto", authenticateUser, checkMotoPlayaAccess, VehicleController.updateMotoState);
+// Plate correction of a vehicle still inside (the camera misreads).
+app.patch("/autos/:id_auto/placa", authenticateUser, checkAutoPlayaAccess, VehicleController.updateAutoPlate);
+app.patch("/motos/:id_moto/placa", authenticateUser, checkMotoPlayaAccess, VehicleController.updateMotoPlate);
 app.put("/carroPagoTicketVenta", authenticateUser, checkAutoPlayaAccess, VehicleController.processAutoPayment);
 app.put("/motoPagoTicketVenta", authenticateUser, checkMotoPlayaAccess, VehicleController.processMotoPayment);
 app.put("/createManualCar", authenticateUser, validateManualVehicle, checkPlayaAccess, VehicleController.createManualAuto);
