@@ -1,0 +1,16 @@
+{
+  "name": "palot-camera-agent",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Forwards plate reads from a Hikvision camera on the playa's LAN to the PALOT backend.",
+  "main": "agent.js",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node agent.js",
+    "check": "node agent.js --check",
+    "test": "node --test"
+  }
+}

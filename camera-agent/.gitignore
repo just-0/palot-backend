@@ -1,0 +1,5 @@
+# Real settings (camera password and token), runtime state, logs and the
+# private node.exe copied by install.ps1
+config.json
+data/
+runtime/

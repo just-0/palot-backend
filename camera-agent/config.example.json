@@ -1,0 +1,11 @@
+{
+  "cameraUrl": "http://192.168.1.64",
+  "cameraUser": "admin",
+  "cameraPassword": "CAMERA_PASSWORD",
+  "palotUrl": "https://palot.example.com",
+  "cameraToken": "TOKEN_OF_THE_PLAYA",
+  "pollIntervalMs": 2000,
+  "settleMs": 3000,
+  "duplicateWindowMs": 120000,
+  "clockCheckMs": 60000
+}
